@@ -3,128 +3,554 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SafePay — Live Fraud Detection Demo</title>
-<meta name="description" content="Interactive live demo of SafePay: a real-time credit card fraud detection platform. Simulated transaction stream, real scoring logic mirrored from the FastAPI backend, explainability waterfall, and threshold tuning.">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛡️</text></svg>">
+<title>SafePay — Real-time fraud detection</title>
+<meta name="description" content="SafePay scores every card transaction in milliseconds and explains every decision. Try the live console: simulated stream, real scoring logic mirrored from the FastAPI backend.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d1d1f'/%3E%3Cpath d='M16 6l7 2.6v6.2c0 4.6-3 8.4-7 10.2-4-1.8-7-5.6-7-10.2V8.6z' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M12.5 16l2.4 2.4 4.6-4.9' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-<div class="bg-grid" aria-hidden="true"></div>
 
-<header class="topbar">
-  <div class="brand">
-    <span class="shield">🛡️</span>
-    <div>
-      <h1>SafePay <span class="live-dot" id="liveDot" title="Stream running"></span></h1>
-      <p>Real-time credit card fraud detection · live demo</p>
+<header class="nav" id="top">
+  <div class="nav-inner">
+    <a class="nav-brand" href="#top" aria-label="SafePay home">
+      <svg width="20" height="20" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#1d1d1f"/><path d="M16 6l7 2.6v6.2c0 4.6-3 8.4-7 10.2-4-1.8-7-5.6-7-10.2V8.6z" fill="none" stroke="#fff" stroke-width="2"/><path d="M12.5 16l2.4 2.4 4.6-4.9" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>SafePay</span>
+    </a>
+    <nav class="nav-links" id="navLinks" aria-label="Primary">
+      <a href="#console">Console</a>
+      <a href="#explainability">Explainability</a>
+      <a href="#threshold">Threshold lab</a>
+      <a href="#architecture">Architecture</a>
+      <a href="https://github.com/amlakbekaluachule/SafePay" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="nav-actions">
+      <button class="nav-signin" id="navSignIn">Sign in</button>
+      <div class="account-menu-wrap" id="accountWrap" hidden>
+        <button class="avatar-btn" id="avatarBtn" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu"><span id="avatarInitials">A</span></button>
+        <div class="account-menu" id="accountMenu" role="menu" hidden>
+          <div class="account-menu-head"><strong id="menuName">Account</strong><span id="menuEmail"></span></div>
+          <button role="menuitem" id="menuProfile">Profile</button>
+          <button role="menuitem" id="menuSettings">Settings</button>
+          <button role="menuitem" id="menuHelp">Help</button>
+          <button role="menuitem" id="menuSignOut">Sign out</button>
+        </div>
+      </div>
+      <a class="btn btn-primary btn-small" href="#console">Launch console</a>
+      <button class="nav-menu" id="navMenu" aria-label="Toggle navigation" aria-expanded="false" aria-controls="navLinks">
+        <span></span><span></span>
+      </button>
     </div>
   </div>
-  <nav class="top-links">
-    <span class="badge-sim" title="All transactions on this page are generated in your browser">SIMULATED DATA</span>
-    <a href="https://github.com/amlakbekaluachule/SafePay" target="_blank" rel="noopener">GitHub repo ↗</a>
-    <a href="https://github.com/amlakbekaluachule/SafePay/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener">Architecture ↗</a>
-    <a href="https://github.com/amlakbekaluachule/SafePay/blob/main/docs/SCALING.md" target="_blank" rel="noopener">Scaling ↗</a>
-  </nav>
 </header>
 
-<section class="ticker-wrap" aria-label="Live event ticker">
-  <div class="ticker" id="ticker">Initialising transaction stream…</div>
-</section>
-
-<section class="stat-row" aria-label="Key metrics">
-  <div class="stat"><span class="stat-label">Transactions scored</span><strong id="statTotal">0</strong><small id="statRate">0 / min</small></div>
-  <div class="stat danger"><span class="stat-label">Flagged as fraud</span><strong id="statFlagged">0</strong><small id="statFlaggedRate">0% of stream</small></div>
-  <div class="stat warn"><span class="stat-label">Fraud $ intercepted</span><strong id="statIntercepted">$0</strong><small>true positives at threshold</small></div>
-  <div class="stat"><span class="stat-label">Precision / Recall</span><strong id="statPR">—</strong><small id="statF1">F1 —</small></div>
-  <div class="stat"><span class="stat-label">Avg scoring latency</span><strong id="statLatency">—</strong><small>local JS engine, measured</small></div>
-  <div class="stat"><span class="stat-label">Engine</span><strong id="statEngine" class="engine-name">Local mirror</strong><small id="statEngineSub">rule scorer = backend fallback</small></div>
-</section>
-
-<main class="layout">
-  <!-- LEFT: stream -->
-  <section class="panel stream-panel">
-    <div class="panel-head">
-      <h2>Transaction stream</h2>
-      <div class="head-actions">
-        <button id="btnPause" class="btn small">⏸ Pause</button>
-        <button id="btnReset" class="btn small ghost">↺ Reset seed</button>
-      </div>
+<main>
+  <!-- ================= Hero ================= -->
+  <section class="hero">
+    <p class="eyebrow reveal">SafePay</p>
+    <h1 class="reveal">Fraud detection,<br>decided in milliseconds.</h1>
+    <p class="hero-sub reveal">Every transaction scored the moment it happens. Every decision explained, signal by signal. This is the working console — run it, attack it, tune it.</p>
+    <div class="hero-ctas reveal">
+      <a class="btn btn-primary" href="#console">Launch the console</a>
+      <a class="btn btn-quiet" href="https://github.com/amlakbekaluachule/SafePay" target="_blank" rel="noopener">View source <span aria-hidden="true">&rsaquo;</span></a>
     </div>
-    <div class="feed-head row-grid"><span>Time</span><span>Cardholder</span><span>Merchant</span><span class="num">Amount</span><span class="num">Risk</span><span></span></div>
-    <ol class="feed" id="feed" aria-live="off"></ol>
-    <p class="hint">Click any transaction to inspect its score decomposition. Ground-truth labels are known because the stream is simulated — that's what makes the precision/recall panel honest.</p>
+    <p class="hero-note reveal">Live demo with simulated transactions. Scoring mirrors the production backend exactly.</p>
   </section>
 
-  <!-- CENTER: map + charts -->
-  <section class="center-col">
-    <div class="panel">
-      <div class="panel-head"><h2>Fraud weather map</h2><span class="hint-inline">pulses = flagged, dots = approved</span></div>
-      <canvas id="mapCanvas" height="240" aria-label="World map of transaction locations"></canvas>
-    </div>
-    <div class="chart-grid">
-      <div class="panel">
-        <div class="panel-head"><h2>Score distribution</h2></div>
-        <canvas id="histCanvas" height="170" aria-label="Histogram of fraud scores"></canvas>
-        <div class="legend"><span class="sw legit"></span>legit <span class="sw fraud"></span>fraud <span class="sw thresh"></span>threshold</div>
+  <!-- ================= Console ================= -->
+  <section class="console-section" id="console" aria-label="SafePay live console">
+    <div class="console-frame reveal" id="consoleFrame">
+      <div class="chrome">
+        <div class="chrome-dots">
+          <button class="dot dot-close" id="dotReset" title="Reset the stream" aria-label="Reset the stream"></button>
+          <button class="dot dot-min" id="dotCollapse" title="Collapse console" aria-label="Collapse console" aria-expanded="true"></button>
+          <button class="dot dot-max" id="dotExpand" title="Expand console" aria-label="Expand console" aria-pressed="false"></button>
+        </div>
+        <div class="chrome-url"><span class="chrome-lock" aria-hidden="true"></span>console.safepay.demo</div>
+        <div class="chrome-status"><span class="status-dot" id="statusDot" aria-hidden="true"></span><span id="statusText">Streaming</span></div>
       </div>
-      <div class="panel">
-        <div class="panel-head"><h2>Stream volume &amp; flags</h2></div>
-        <canvas id="seriesCanvas" height="170" aria-label="Transactions and flags over time"></canvas>
-        <div class="legend"><span class="sw legit"></span>scored / bucket <span class="sw fraud"></span>flagged / bucket</div>
+
+      <div class="console" id="consoleBody">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+          <div class="side-account">
+            <div class="side-avatar" aria-hidden="true">S</div>
+            <div>
+              <div class="side-name">SafePay Console</div>
+              <div class="side-sub">Simulated environment</div>
+            </div>
+          </div>
+          <nav class="side-nav" role="tablist" aria-label="Console views">
+            <button role="tab" id="tab-overview" aria-selected="true" aria-controls="view-overview" data-view="overview" class="side-item is-active">Overview</button>
+            <button role="tab" id="tab-transactions" aria-selected="false" aria-controls="view-transactions" data-view="transactions" class="side-item">Transactions</button>
+            <button role="tab" id="tab-threshold" aria-selected="false" aria-controls="view-threshold" data-view="threshold" class="side-item">Threshold lab</button>
+            <button role="tab" id="tab-connect" aria-selected="false" aria-controls="view-connect" data-view="connect" class="side-item">Connect API</button>
+          </nav>
+          <div class="side-engine">
+            <div class="side-engine-label">Scoring engine</div>
+            <div class="side-engine-name" id="engineName">Local mirror</div>
+            <div class="side-engine-sub" id="engineSub">Rule scorer, identical weights to the backend fallback</div>
+          </div>
+        </aside>
+
+        <!-- Main column -->
+        <div class="console-main">
+          <div class="toolbar">
+            <div class="toolbar-left">
+              <button class="btn btn-dark btn-small" id="btnPause">Pause stream</button>
+              <button class="btn btn-outline btn-small" id="btnStep">Add 10</button>
+              <button class="btn btn-outline btn-small" id="btnReset">Reset</button>
+            </div>
+            <div class="toolbar-right">
+              <label class="toolbar-field">Rate
+                <input type="range" id="rate" min="2" max="240" step="2" value="24" aria-label="Transactions per minute">
+                <span id="rateVal">24/min</span>
+              </label>
+              <label class="toolbar-field">Fraud mix
+                <input type="range" id="fraudMix" min="0" max="60" step="1" value="12" aria-label="Fraud mix percent">
+                <span id="fraudMixVal">12%</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- ===== Overview ===== -->
+          <section class="view is-active" id="view-overview" role="tabpanel" aria-labelledby="tab-overview">
+            <div class="kpi-row">
+              <div class="kpi"><div class="kpi-label">Transactions scored</div><div class="kpi-value" id="kpiTotal">0</div><div class="kpi-sub" id="kpiRate">warming up</div></div>
+              <div class="kpi"><div class="kpi-label">Flagged as fraud</div><div class="kpi-value" id="kpiFlagged">0</div><div class="kpi-sub" id="kpiFlaggedRate">0% of stream</div></div>
+              <div class="kpi"><div class="kpi-label">Fraud intercepted</div><div class="kpi-value" id="kpiIntercepted">$0</div><div class="kpi-sub">true positives at threshold</div></div>
+              <div class="kpi"><div class="kpi-label">Precision / Recall</div><div class="kpi-value" id="kpiPR">—</div><div class="kpi-sub" id="kpiF1">F1 —</div></div>
+              <div class="kpi"><div class="kpi-label">Avg scoring latency</div><div class="kpi-value" id="kpiLatency">—</div><div class="kpi-sub">measured in your browser</div></div>
+            </div>
+
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-head">
+                  <h3>Stream volume</h3>
+                  <div class="segmented" role="group" aria-label="Volume chart series">
+                    <button class="seg is-active" data-series="both" aria-pressed="true">Both</button>
+                    <button class="seg" data-series="scored" aria-pressed="false">Scored</button>
+                    <button class="seg" data-series="flagged" aria-pressed="false">Flagged</button>
+                  </div>
+                </div>
+                <canvas id="seriesCanvas" height="180" aria-label="Chart of transactions scored and flagged over time"></canvas>
+                <div class="legend"><span class="sw sw-blue"></span>Scored<span class="sw sw-red"></span>Flagged</div>
+              </div>
+              <div class="card">
+                <div class="card-head">
+                  <h3>Score distribution</h3>
+                  <span class="card-note">threshold <strong id="histThreshold">0.50</strong></span>
+                </div>
+                <canvas id="histCanvas" height="180" aria-label="Histogram of fraud scores for legitimate and fraudulent transactions"></canvas>
+                <div class="legend"><span class="sw sw-blue"></span>Legitimate<span class="sw sw-red"></span>Fraud<span class="sw sw-line"></span>Threshold</div>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-head"><h3>Attack simulation</h3></div>
+                <p class="card-copy">Fire a labeled fraud pattern at one cardholder and watch velocity, geography, and amount signals react in real time.</p>
+                <div class="pattern-list" id="patternList"></div>
+                <p class="pattern-blurb" id="patternBlurb">Choose a pattern to inject it into the stream.</p>
+              </div>
+              <div class="card">
+                <div class="card-head">
+                  <h3>Geography</h3>
+                  <label class="check"><input type="checkbox" id="mapFlaggedOnly"> Flagged only</label>
+                </div>
+                <canvas id="mapCanvas" height="212" aria-label="Map of transaction locations"></canvas>
+                <div class="legend"><span class="sw sw-blue"></span>Approved<span class="sw sw-red"></span>Flagged</div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h3>Recent transactions</h3>
+                <button class="btn btn-quiet btn-small" id="btnAllTxns">View all <span aria-hidden="true">&rsaquo;</span></button>
+              </div>
+              <div class="table-wrap">
+                <table class="table" id="recentTable">
+                  <thead><tr><th>Time</th><th>Cardholder</th><th>Merchant</th><th>Location</th><th class="num">Amount</th><th class="num">Risk score</th><th>Decision</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+              <p class="card-note">Select any transaction to inspect exactly why it scored the way it did.</p>
+            </div>
+          </section>
+
+          <!-- ===== Transactions ===== -->
+          <section class="view" id="view-transactions" role="tabpanel" aria-labelledby="tab-transactions" hidden>
+            <div class="card">
+              <div class="card-head wrap">
+                <h3>Transactions</h3>
+                <div class="table-tools">
+                  <input type="search" id="txnSearch" placeholder="Search cardholder, merchant, city" aria-label="Search transactions">
+                  <div class="segmented" role="group" aria-label="Filter by decision">
+                    <button class="seg is-active" data-filter="all" aria-pressed="true">All</button>
+                    <button class="seg" data-filter="flagged" aria-pressed="false">Flagged</button>
+                    <button class="seg" data-filter="approved" aria-pressed="false">Approved</button>
+                  </div>
+                  <label class="toolbar-field">Sort
+                    <select id="txnSort" aria-label="Sort transactions">
+                      <option value="time">Newest first</option>
+                      <option value="risk">Highest risk</option>
+                      <option value="amount">Largest amount</option>
+                    </select>
+                  </label>
+                  <button class="btn btn-outline btn-small" id="btnExport">Export CSV</button>
+                </div>
+              </div>
+              <div class="table-wrap tall">
+                <table class="table" id="allTable">
+                  <thead><tr><th>Time</th><th>Cardholder</th><th>Merchant</th><th>Location</th><th class="num">Amount</th><th class="num">Risk score</th><th>Decision</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+              <p class="card-note" id="txnCount"></p>
+            </div>
+          </section>
+
+          <!-- ===== Threshold lab ===== -->
+          <section class="view" id="view-threshold" role="tabpanel" aria-labelledby="tab-threshold" hidden>
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-head"><h3>Precision–recall</h3><span class="card-note">on the labeled stream</span></div>
+                <canvas id="prCanvas" height="240" aria-label="Precision recall curve with current threshold"></canvas>
+                <div class="legend"><span class="sw sw-blue"></span>Curve<span class="sw sw-red"></span>Best F1<span class="sw sw-dot"></span>Current</div>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3>Decision threshold</h3></div>
+                <div class="threshold-value" id="thresholdVal">0.50</div>
+                <input type="range" id="threshold" min="0.05" max="0.95" step="0.01" value="0.5" aria-label="Decision threshold">
+                <div class="preset-row" role="group" aria-label="Threshold presets">
+                  <button class="btn btn-outline btn-small" data-preset="0.35">Aggressive · 0.35</button>
+                  <button class="btn btn-outline btn-small" data-preset="0.5">Balanced · 0.50</button>
+                  <button class="btn btn-outline btn-small" data-preset="0.7">Conservative · 0.70</button>
+                  <button class="btn btn-dark btn-small" id="btnBestF1">Best F1</button>
+                </div>
+                <div class="confusion" id="confusion"></div>
+                <p class="card-copy">Lower thresholds catch more fraud and flag more good customers. Because the stream is labeled, the tradeoff you see is measured, not asserted.</p>
+              </div>
+            </div>
+          </section>
+
+          <!-- ===== Connect API ===== -->
+          <section class="view" id="view-connect" role="tabpanel" aria-labelledby="tab-connect" hidden>
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-head"><h3>Connect a real backend</h3></div>
+                <p class="card-copy">Point this console at a running SafePay API. Each new transaction is then scored by <code>POST /api/v1/predictions/</code>. If the API is unreachable, scoring falls back to the local engine and the console says so.</p>
+                <label class="field-label" for="apiBase">API base URL</label>
+                <div class="api-row">
+                  <input type="url" id="apiBase" placeholder="https://safepay-api.onrender.com" autocomplete="off">
+                  <button class="btn btn-primary btn-small" id="btnConnect">Connect</button>
+                  <button class="btn btn-outline btn-small" id="btnDisconnect" disabled>Disconnect</button>
+                </div>
+                <p class="api-status" id="apiStatus">Local engine active.</p>
+                <div class="advanced-controls">
+                  <h4>Stream parameters</h4>
+                  <label class="ctl">Amount scale <span id="amountScaleVal">1.0×</span>
+                    <input type="range" id="amountScale" min="0.2" max="5" step="0.1" value="1" aria-label="Amount scale"></label>
+                  <label class="ctl">Random seed <span id="seedVal">42</span>
+                    <input type="range" id="seed" min="1" max="999" step="1" value="42" aria-label="Random seed"></label>
+                  <p class="card-note">Changing the seed rebuilds the cardholder population deterministically.</p>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3>Production architecture</h3></div>
+                <ol class="arch-flow">
+                  <li><strong>Ingest</strong><span>FastAPI, request IDs, token-bucket rate limiting</span></li>
+                  <li><strong>Features</strong><span>Velocity, geography, amount ratios from cardholder history</span></li>
+                  <li><strong>Score</strong><span>XGBoost with SHAP explanations; deterministic rule scorer as fallback</span></li>
+                  <li><strong>Decide</strong><span>Threshold policy, audit log in PostgreSQL</span></li>
+                  <li><strong>Scale</strong><span>Stateless replicas, pooled connections, health and readiness probes</span></li>
+                </ol>
+                <p class="card-copy"><a href="https://github.com/amlakbekaluachule/SafePay/blob/main/docs/SCALING.md" target="_blank" rel="noopener">Read the scaling guide <span aria-hidden="true">&rsaquo;</span></a></p>
+              </div>
+            </div>
+          </section>
+
+          <!-- Inspector -->
+          <section class="card inspector" id="inspector" aria-label="Transaction inspector">
+            <div class="card-head">
+              <h3>Transaction inspector</h3>
+              <span class="card-note" id="inspectorId">No transaction selected</span>
+            </div>
+            <div id="inspectorBody">
+              <p class="card-copy">Select a transaction from the table. You will see its full feature vector and a contribution waterfall — the same signals, weights, and order of impact the backend uses.</p>
+              <button class="btn btn-outline btn-small" id="btnInspectFlagged">Inspect a flagged transaction</button>
+            </div>
+          </section>
+        </div>
       </div>
-    </div>
-    <div class="panel">
-      <div class="panel-head"><h2>Threshold laboratory</h2><span class="hint-inline">precision–recall tradeoff on labeled stream</span></div>
-      <canvas id="prCanvas" height="190" aria-label="Precision recall curve"></canvas>
-      <div class="threshold-row">
-        <label for="threshold">Decision threshold <strong id="thresholdVal">0.50</strong></label>
-        <input type="range" id="threshold" min="0.05" max="0.95" step="0.01" value="0.5">
-      </div>
-      <div class="confusion" id="confusion"></div>
     </div>
   </section>
 
-  <!-- RIGHT: controls + inspector -->
-  <section class="right-col">
-    <div class="panel">
-      <div class="panel-head"><h2>Stream controls</h2></div>
-      <label class="ctl">Rate <strong id="rateVal">24/min</strong>
-        <input type="range" id="rate" min="2" max="240" step="2" value="24"></label>
-      <label class="ctl">Fraud mix <strong id="fraudMixVal">12%</strong>
-        <input type="range" id="fraudMix" min="0" max="60" step="1" value="12"></label>
-      <label class="ctl">Amount scale <strong id="amountScaleVal">1.0×</strong>
-        <input type="range" id="amountScale" min="0.2" max="5" step="0.1" value="1"></label>
-      <label class="ctl">Seed <strong id="seedVal">42</strong>
-        <input type="range" id="seed" min="1" max="999" step="1" value="42"></label>
+  <!-- ================= Specs ================= -->
+  <section class="specs reveal" aria-label="SafePay at a glance">
+    <div class="spec"><div class="spec-value">&lt;1 ms</div><div class="spec-label">Local scoring, measured live in the console above</div></div>
+    <div class="spec"><div class="spec-value">8 signals</div><div class="spec-label">Velocity, geography, amount, device, and merchant context</div></div>
+    <div class="spec"><div class="spec-value">5 attacks</div><div class="spec-label">Injectable fraud patterns with known ground truth</div></div>
+    <div class="spec"><div class="spec-value">100%</div><div class="spec-label">Of decisions explained, contribution by contribution</div></div>
+  </section>
 
-      <h3 class="subhead">Inject an attack pattern</h3>
-      <div class="pattern-grid" id="patternGrid"></div>
-      <p class="hint" id="patternBlurb">Patterns fire a burst of labeled fraud at one cardholder so you can watch velocity, geography and amount features react.</p>
+  <!-- ================= Features ================= -->
+  <section class="feature" id="explainability">
+    <div class="feature-text reveal">
+      <p class="eyebrow">Explainability</p>
+      <h2>Not just a score.<br>A reason.</h2>
+      <p>Black-box declines cost trust. SafePay decomposes every decision into the signals that produced it — a waterfall your risk team can audit and your customers can understand. In production, SHAP values from the XGBoost model play the same role.</p>
+      <button class="btn btn-quiet" id="btnFeatureInspect">See it on a flagged transaction <span aria-hidden="true">&rsaquo;</span></button>
     </div>
-
-    <div class="panel inspector">
-      <div class="panel-head"><h2>Transaction inspector</h2><span class="hint-inline" id="inspectorId">none selected</span></div>
-      <div id="inspectorBody">
-        <p class="hint">Select a transaction from the stream. You'll get the full feature vector and a contribution waterfall — the same signals the backend's rule scorer weights, in the same order of impact.</p>
+    <div class="feature-visual reveal" aria-hidden="true">
+      <div class="mini-card">
+        <div class="mini-head"><span>Risk score</span><strong class="mini-risk">0.89</strong></div>
+        <div class="mini-row"><span>Amount vs 7-day average</span><div class="bar"><i style="width:92%"></i></div><span>+0.30</span></div>
+        <div class="mini-row"><span>Velocity (24h count)</span><div class="bar"><i style="width:64%"></i></div><span>+0.16</span></div>
+        <div class="mini-row"><span>Large amount</span><div class="bar"><i style="width:58%"></i></div><span>+0.15</span></div>
+        <div class="mini-row"><span>New country</span><div class="bar"><i style="width:40%"></i></div><span>+0.12</span></div>
+        <div class="mini-row"><span>Known device</span><div class="bar bar-neg"><i style="width:18%"></i></div><span>−0.06</span></div>
+        <div class="mini-foot">Decision: <strong>Flagged</strong> · threshold 0.50</div>
       </div>
     </div>
+  </section>
 
-    <div class="panel">
-      <div class="panel-head"><h2>Connect a real backend</h2></div>
-      <p class="hint">Point the demo at a running SafePay API (see <a href="https://github.com/amlakbekaluachule/SafePay/blob/main/docs/SCALING.md" target="_blank" rel="noopener">SCALING.md</a> for one-click deploy). Each new transaction is then scored by <code>POST /api/v1/predictions/</code>; if the API is unreachable the demo falls back to the local engine and says so.</p>
-      <div class="api-row">
-        <input type="url" id="apiBase" placeholder="https://safepay-api.onrender.com" aria-label="API base URL">
-        <button id="btnConnect" class="btn small">Connect</button>
+  <section class="feature feature-alt" id="threshold">
+    <div class="feature-visual reveal" aria-hidden="true">
+      <div class="mini-card">
+        <div class="mini-head"><span>Threshold</span><strong id="miniThreshold">0.50</strong></div>
+        <div class="mini-metrics">
+          <div><span>Precision</span><strong id="miniPrecision">—</strong></div>
+          <div><span>Recall</span><strong id="miniRecall">—</strong></div>
+          <div><span>F1</span><strong id="miniF1">—</strong></div>
+        </div>
+        <p class="mini-note">Live from the console stream. Move the threshold and these numbers move with it.</p>
       </div>
-      <p class="api-status" id="apiStatus">Local engine active.</p>
+    </div>
+    <div class="feature-text reveal">
+      <p class="eyebrow">Threshold lab</p>
+      <h2>Tune the tradeoff.<br>Measure the cost.</h2>
+      <p>Every fraud system lives on a curve: catch more fraud, or bother fewer good customers. SafePay makes that curve visible with labeled data, a confusion matrix, and one-click best-F1 — so policy is a decision, not a guess.</p>
+      <button class="btn btn-quiet" id="btnFeatureThreshold">Open the threshold lab <span aria-hidden="true">&rsaquo;</span></button>
+    </div>
+  </section>
+
+  <section class="feature" id="architecture">
+    <div class="feature-text reveal">
+      <p class="eyebrow">Architecture</p>
+      <h2>Built to scale<br>past the demo.</h2>
+      <p>Stateless FastAPI replicas behind a load balancer. Model warmed once at startup, read-only thereafter. Pooled PostgreSQL, rate limiting, request IDs, readiness probes — and deploy configs for Render and Fly in the repo.</p>
+      <p class="feature-links">
+        <a href="https://github.com/amlakbekaluachule/SafePay/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener">Architecture <span aria-hidden="true">&rsaquo;</span></a>
+        <a href="https://github.com/amlakbekaluachule/SafePay/blob/main/docs/SCALING.md" target="_blank" rel="noopener">Scaling guide <span aria-hidden="true">&rsaquo;</span></a>
+        <a href="https://github.com/amlakbekaluachule/SafePay/blob/main/DEPLOYMENT.md" target="_blank" rel="noopener">Deployment <span aria-hidden="true">&rsaquo;</span></a>
+      </p>
+    </div>
+    <div class="feature-visual reveal" aria-hidden="true">
+      <div class="mini-card arch-card">
+        <div class="arch-node"><strong>Clients</strong><span>Web · Mobile · API</span></div>
+        <div class="arch-arrow"></div>
+        <div class="arch-node"><strong>FastAPI replicas</strong><span>Stateless · rate limited · request IDs</span></div>
+        <div class="arch-arrow"></div>
+        <div class="arch-split">
+          <div class="arch-node"><strong>XGBoost + SHAP</strong><span>Rule scorer fallback</span></div>
+          <div class="arch-node"><strong>PostgreSQL</strong><span>Pooled · audit log</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+
+  <!-- ================= Profile ================= -->
+  <section class="profile-section" id="profile" hidden aria-label="Your profile">
+    <div class="profile-head">
+      <div class="profile-avatar" id="profileAvatar">A</div>
+      <div>
+        <h2 id="profileName">Your profile</h2>
+        <p id="profileEmailLine"></p>
+      </div>
+      <button class="btn btn-outline btn-small" id="btnSignOutProfile">Sign out</button>
+    </div>
+    <div class="profile-grid">
+      <div class="card">
+        <div class="card-head"><h3>Personal information</h3></div>
+        <label class="field-label" for="pfName">Full name</label>
+        <input class="text-input" id="pfName" type="text" autocomplete="name">
+        <label class="field-label" for="pfEmail">Email</label>
+        <input class="text-input" id="pfEmail" type="email" autocomplete="email">
+        <label class="field-label" for="pfRole">Role</label>
+        <select class="text-input" id="pfRole">
+          <option>Risk analyst</option><option>Fraud operations</option>
+          <option>Engineer</option><option>Product manager</option><option>Student / researcher</option>
+        </select>
+        <div class="field-label">Avatar color</div>
+        <div class="swatch-row" id="colorSwatches" role="group" aria-label="Avatar color"></div>
+        <p class="form-error" id="profileError" role="alert"></p>
+        <button class="btn btn-primary btn-small" id="btnSaveProfile">Save changes</button>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Preferences</h3></div>
+        <div class="setting-row"><div><strong>Appearance</strong><span>Light or dark across the site</span></div>
+          <div class="segmented" role="group" aria-label="Appearance">
+            <button class="seg" data-theme-choice="light" aria-pressed="true">Light</button>
+            <button class="seg" data-theme-choice="dark" aria-pressed="false">Dark</button>
+          </div></div>
+        <label class="setting-row"><div><strong>Fraud alerts</strong><span>Notify when an injected attack is flagged</span></div>
+          <input type="checkbox" class="switch" id="prefAlerts"></label>
+        <label class="setting-row"><div><strong>Weekly summary</strong><span>Demo preference, stored on this device</span></div>
+          <input type="checkbox" class="switch" id="prefWeekly"></label>
+        <label class="setting-row"><div><strong>Auto-start stream</strong><span>Begin streaming when the console loads</span></div>
+          <input type="checkbox" class="switch" id="prefAutostart"></label>
+        <label class="setting-row"><div><strong>Reduce motion</strong><span>Minimize animation on this page</span></div>
+          <input type="checkbox" class="switch" id="prefMotion"></label>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Account activity</h3></div>
+        <dl class="stat-list" id="accountStats"></dl>
+        <h4 class="activity-title">Recent activity</h4>
+        <ul class="activity-list" id="activityList"></ul>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Security</h3></div>
+        <label class="field-label" for="pfCurrentPw">Current password</label>
+        <input class="text-input" id="pfCurrentPw" type="password" autocomplete="current-password">
+        <label class="field-label" for="pfNewPw">New password</label>
+        <input class="text-input" id="pfNewPw" type="password" autocomplete="new-password">
+        <p class="form-error" id="pwError" role="alert"></p>
+        <button class="btn btn-outline btn-small" id="btnChangePw">Change password</button>
+        <div class="danger-zone">
+          <strong>Delete account</strong>
+          <p>Removes your demo account and preferences from this browser.</p>
+          <button class="btn btn-danger btn-small" id="btnDeleteAccount">Delete account</button>
+          <span id="deleteConfirm" hidden>
+            <button class="btn btn-danger btn-small" id="btnDeleteConfirm">Confirm delete</button>
+            <button class="btn btn-outline btn-small" id="btnDeleteCancel">Cancel</button>
+          </span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= Help ================= -->
+  <section class="help" id="help">
+    <p class="eyebrow reveal">Help</p>
+    <h2 class="reveal">Questions, answered.</h2>
+    <div class="faq reveal" id="faq">
+      <div class="faq-item"><button class="faq-q" aria-expanded="false">Is this real transaction data?<span aria-hidden="true">+</span></button>
+        <div class="faq-a" hidden><p>No. Every cardholder and transaction is generated in your browser from a seed. The scoring, however, is real: it mirrors the backend rule scorer weight for weight.</p></div></div>
+      <div class="faq-item"><button class="faq-q" aria-expanded="false">How does the account system work?<span aria-hidden="true">+</span></button>
+        <div class="faq-a" hidden><p>Accounts are stored only in this browser (localStorage) with a salted hash, never sent anywhere. It demonstrates the full product flow — sign up, sign in, profile, preferences, password reset — without a server. Use the demo account or create your own; do not reuse a real password.</p></div></div>
+      <div class="faq-item"><button class="faq-q" aria-expanded="false">Can I connect the real backend?<span aria-hidden="true">+</span></button>
+        <div class="faq-a" hidden><p>Yes. Sign in, open the Connect API tab in the console, and point it at a running SafePay API. New transactions are then scored by the FastAPI service, with automatic fallback to the local engine if it is unreachable.</p></div></div>
+      <div class="faq-item"><button class="faq-q" aria-expanded="false">What does the threshold actually trade off?<span aria-hidden="true">+</span></button>
+        <div class="faq-a" hidden><p>Lower thresholds flag more transactions: recall rises, precision falls, and more legitimate customers get declined. The threshold lab measures that tradeoff on labeled data so you can pick a policy with evidence.</p></div></div>
+      <div class="faq-item"><button class="faq-q" aria-expanded="false">How would this scale in production?<span aria-hidden="true">+</span></button>
+        <div class="faq-a" hidden><p>Stateless FastAPI replicas, model warmed once at startup, pooled PostgreSQL, rate limiting, and readiness probes. The repository includes Render and Fly deploy configs plus a scaling guide.</p></div></div>
+    </div>
+    <p class="help-links reveal"><a href="https://github.com/amlakbekaluachule/SafePay/issues" target="_blank" rel="noopener">Report an issue <span aria-hidden="true">&rsaquo;</span></a>
+    <a href="https://github.com/amlakbekaluachule/SafePay/blob/main/QUICKSTART.md" target="_blank" rel="noopener">Quickstart <span aria-hidden="true">&rsaquo;</span></a></p>
+  </section>
+
+  <section class="cta reveal">
+    <h2>Run it yourself.</h2>
+    <p>Clone the repo, start the stack, and score your first transaction in minutes.</p>
+    <div class="hero-ctas">
+      <a class="btn btn-primary" href="https://github.com/amlakbekaluachule/SafePay" target="_blank" rel="noopener">Get SafePay on GitHub</a>
+      <a class="btn btn-quiet" href="#console">Back to the console <span aria-hidden="true">&rsaquo;</span></a>
     </div>
   </section>
 </main>
 
-<footer>
-  <p><strong>How this demo works:</strong> a seeded simulator generates cardholders with a week of history, then streams purchases (plus injected fraud patterns with known labels). Scoring mirrors the backend exactly — same feature engineering, same <code>RuleBasedScorer</code> weights as <code>backend/app/ml/fraud_detector.py</code> — so what you see is what the API's fallback scorer would say. The production path swaps in the trained XGBoost model with SHAP explainability, PostgreSQL audit logging, and horizontal scaling; see <a href="https://github.com/amlakbekaluachule/SafePay/blob/main/docs/SCALING.md" target="_blank" rel="noopener">docs/SCALING.md</a>.</p>
-  <p>Built by <a href="https://github.com/amlakbekaluachule" target="_blank" rel="noopener">Amlakbekalu Achule</a> · Columbia University · Simulated data only — not financial advice, no real cards were harmed.</p>
+<footer class="footer">
+  <div class="footer-inner">
+    <div class="footer-cols">
+      <div>
+        <h4>Product</h4>
+        <a href="#console">Live console</a>
+        <a href="#explainability">Explainability</a>
+        <a href="#threshold">Threshold lab</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#help">Help &amp; FAQ</a>
+        <button class="footer-link-btn" id="footerSignIn">Sign in</button>
+      </div>
+      <div>
+        <h4>Engineering</h4>
+        <a href="https://github.com/amlakbekaluachule/SafePay" target="_blank" rel="noopener">Source code</a>
+        <a href="https://github.com/amlakbekaluachule/SafePay/blob/main/docs/SCALING.md" target="_blank" rel="noopener">Scaling guide</a>
+        <a href="https://github.com/amlakbekaluachule/SafePay/blob/main/DEPLOYMENT.md" target="_blank" rel="noopener">Deployment</a>
+        <a href="https://github.com/amlakbekaluachule/SafePay/blob/main/QUICKSTART.md" target="_blank" rel="noopener">Quickstart</a>
+      </div>
+      <div>
+        <h4>Author</h4>
+        <a href="https://github.com/amlakbekaluachule" target="_blank" rel="noopener">Amlakbekalu Achule</a>
+        <a href="https://www.linkedin.com/in/amlakbekaluachule" target="_blank" rel="noopener">LinkedIn</a>
+        <a href="https://github.com/amlakbekaluachule?tab=repositories" target="_blank" rel="noopener">More projects</a>
+      </div>
+    </div>
+    <p class="footer-note">SafePay is an open-source engineering project. This page uses simulated transactions only — no real cards, no real money, not financial advice. Scoring on this page mirrors the backend rule scorer; the production path uses a trained XGBoost model with SHAP explainability.</p>
+    <div class="footer-base">
+      <span>SafePay · Built by Amlakbekalu Achule · Columbia University</span>
+      <a href="#top">Back to top</a>
+    </div>
+  </div>
 </footer>
+
+
+<div class="modal-backdrop" id="authBackdrop" hidden>
+  <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+    <button class="auth-close" id="authClose" aria-label="Close sign in">&times;</button>
+    <svg class="auth-logo" width="44" height="44" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#1d1d1f"/><path d="M16 6l7 2.6v6.2c0 4.6-3 8.4-7 10.2-4-1.8-7-5.6-7-10.2V8.6z" fill="none" stroke="#fff" stroke-width="2"/><path d="M12.5 16l2.4 2.4 4.6-4.9" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h2 id="authTitle">Sign in to SafePay</h2>
+    <p class="auth-sub" id="authSub">Access your console, profile, and preferences.</p>
+
+    <form id="formSignIn" novalidate>
+      <label class="field-label" for="siEmail">Email</label>
+      <input class="text-input" id="siEmail" type="email" autocomplete="email" placeholder="you@example.com">
+      <label class="field-label" for="siPassword">Password</label>
+      <div class="pw-wrap"><input class="text-input" id="siPassword" type="password" autocomplete="current-password">
+        <button type="button" class="pw-toggle" data-pw="siPassword" aria-label="Show password">Show</button></div>
+      <div class="auth-row">
+        <label class="check"><input type="checkbox" id="siRemember" checked> Remember me</label>
+        <button type="button" class="link-btn" id="linkForgot">Forgot password?</button>
+      </div>
+      <p class="form-error" id="siError" role="alert"></p>
+      <button class="btn btn-primary auth-submit" type="submit">Sign in</button>
+      <button class="btn btn-outline auth-submit" type="button" id="btnDemoAccount">Use the demo account</button>
+      <p class="auth-switch">New to SafePay? <button type="button" class="link-btn" id="linkToSignUp">Create an account</button></p>
+    </form>
+
+    <form id="formSignUp" novalidate hidden>
+      <label class="field-label" for="suName">Full name</label>
+      <input class="text-input" id="suName" type="text" autocomplete="name" placeholder="Alex Rivera">
+      <label class="field-label" for="suEmail">Email</label>
+      <input class="text-input" id="suEmail" type="email" autocomplete="email" placeholder="you@example.com">
+      <label class="field-label" for="suPassword">Password</label>
+      <div class="pw-wrap"><input class="text-input" id="suPassword" type="password" autocomplete="new-password">
+        <button type="button" class="pw-toggle" data-pw="suPassword" aria-label="Show password">Show</button></div>
+      <div class="strength"><div class="strength-bar"><i id="strengthFill"></i></div><span id="strengthLabel">Use 8+ characters with a number and a symbol.</span></div>
+      <label class="check auth-terms"><input type="checkbox" id="suTerms"> I understand this is a demo account stored only in my browser.</label>
+      <p class="form-error" id="suError" role="alert"></p>
+      <button class="btn btn-primary auth-submit" type="submit">Create account</button>
+      <p class="auth-switch">Already have an account? <button type="button" class="link-btn" id="linkToSignIn">Sign in</button></p>
+    </form>
+
+    <form id="formForgot" novalidate hidden>
+      <label class="field-label" for="fpEmail">Account email</label>
+      <input class="text-input" id="fpEmail" type="email" autocomplete="email" placeholder="you@example.com">
+      <div id="fpCodeWrap" hidden>
+        <label class="field-label" for="fpCode">6-digit reset code</label>
+        <input class="text-input" id="fpCode" type="text" inputmode="numeric" autocomplete="one-time-code">
+        <label class="field-label" for="fpNewPassword">New password</label>
+        <div class="pw-wrap"><input class="text-input" id="fpNewPassword" type="password" autocomplete="new-password">
+          <button type="button" class="pw-toggle" data-pw="fpNewPassword" aria-label="Show password">Show</button></div>
+      </div>
+      <p class="form-error" id="fpError" role="alert"></p>
+      <button class="btn btn-primary auth-submit" type="submit" id="fpSubmit">Send reset code</button>
+      <p class="auth-switch"><button type="button" class="link-btn" id="linkBackSignIn">Back to sign in</button></p>
+    </form>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script src="js/engine.js"></script>
 <script src="js/app.js"></script>
