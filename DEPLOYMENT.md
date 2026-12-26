@@ -16,7 +16,7 @@
 
 2. **Start all services:**
    ```bash
-   docker-compose up --build
+   docker compose up --build
    ```
 
    This will start:
@@ -26,7 +26,7 @@
 
 3. **Train the initial model:**
    ```bash
-   docker-compose exec backend python training/train_model.py
+   docker compose exec backend python training/train_model.py
    ```
 
 4. **Access the services:**
@@ -178,7 +178,7 @@ alembic revision --autogenerate -m "description"
 ## Monitoring and Logging
 
 - API logs are output to stdout/stderr
-- Use Docker logs: `docker-compose logs -f backend`
+- Use Docker logs: `docker compose logs -f backend`
 - For production, configure centralized logging (e.g., ELK stack, CloudWatch)
 
 ## Scaling

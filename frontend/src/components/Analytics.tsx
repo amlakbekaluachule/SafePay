@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Line } from 'react-chartjs-2';
 import {
   Chart as ChartJS,
@@ -30,13 +30,7 @@ const Analytics: React.FC = () => {
   const [timeWindow, setTimeWindow] = useState(24);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    loadAnalytics();
-    const interval = setInterval(loadAnalytics, 60000); // Refresh every minute
-    return () => clearInterval(interval);
-  }, [timeWindow]);
-
-  const loadAnalytics = async () => {
+  const loadAnalytics = useCallback(async () => {
     try {
       setLoading(true);
       const [trendsData, statsData, metricsData] = await Promise.all([
@@ -52,7 +46,13 @@ const Analytics: React.FC = () => {
       console.error('Error loading analytics:', error);
       setLoading(false);
     }
-  };
+  }, [timeWindow]);
+
+  useEffect(() => {
+    loadAnalytics();
+    const interval = setInterval(loadAnalytics, 60000); // Refresh every minute
+    return () => clearInterval(interval);
+  }, [loadAnalytics]);
 
   const chartData = {
     labels: trends.map(t => new Date(t.hour).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })),
@@ -129,7 +129,7 @@ const Analytics: React.FC = () => {
       <div className="analytics-stats">
         <div className="stat-box">
           <h3>Fraud Rate</h3>
-          <p className="stat-number">{(stats?.fraud_rate || 0) * 100}%</p>
+          <p className="stat-number">{((stats?.fraud_rate || 0) * 100).toFixed(2)}%</p>
           <p className="stat-detail">
             {stats?.fraud_transactions} of {stats?.total_transactions} transactions
           </p>
@@ -144,7 +144,7 @@ const Analytics: React.FC = () => {
           <p className="stat-number">{(metrics?.avg_inference_time_ms || 0).toFixed(2)} ms</p>
           <p className="stat-detail">Real-time performance</p>
         </div>
-        {metrics?.accuracy !== undefined && (
+        {metrics?.accuracy != null && (
           <div className="stat-box">
             <h3>Model Accuracy</h3>
             <p className="stat-number">{(metrics.accuracy * 100).toFixed(2)}%</p>

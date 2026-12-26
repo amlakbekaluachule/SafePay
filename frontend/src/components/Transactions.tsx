@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { apiService, Transaction, Prediction } from '../services/api';
 import './Transactions.css';
 
@@ -9,11 +9,7 @@ const Transactions: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [filterFraud, setFilterFraud] = useState<boolean | undefined>(undefined);
 
-  useEffect(() => {
-    loadTransactions();
-  }, [filterFraud]);
-
-  const loadTransactions = async () => {
+  const loadTransactions = useCallback(async () => {
     try {
       setLoading(true);
       const data = await apiService.getTransactions(100, undefined, filterFraud);
@@ -23,7 +19,11 @@ const Transactions: React.FC = () => {
       console.error('Error loading transactions:', error);
       setLoading(false);
     }
-  };
+  }, [filterFraud]);
+
+  useEffect(() => {
+    loadTransactions();
+  }, [loadTransactions]);
 
   const handleTransactionClick = async (txn: Transaction) => {
     setSelectedTransaction(txn);
