@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SafePay — Live Fraud Detection Demo</title>
+<meta name="description" content="Interactive live demo of SafePay: a real-time credit card fraud detection platform. Simulated transaction stream, real scoring logic mirrored from the FastAPI backend, explainability waterfall, and threshold tuning.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛡️</text></svg>">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="bg-grid" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="shield">🛡️</span>
+    <div>
+      <h1>SafePay <span class="live-dot" id="liveDot" title="Stream running"></span></h1>
+      <p>Real-time credit card fraud detection · live demo</p>
+    </div>
+  </div>
+  <nav class="top-links">
+    <span class="badge-sim" title="All transactions on this page are generated in your browser">SIMULATED DATA</span>
+    <a href="https://github.com/amlakbekaluachule/SafePay" target="_blank" rel="noopener">GitHub repo ↗</a>
+    <a href="https://github.com/amlakbekaluachule/SafePay/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener">Architecture ↗</a>
+    <a href="https://github.com/amlakbekaluachule/SafePay/blob/main/docs/SCALING.md" target="_blank" rel="noopener">Scaling ↗</a>
+  </nav>
+</header>
+
+<section class="ticker-wrap" aria-label="Live event ticker">
+  <div class="ticker" id="ticker">Initialising transaction stream…</div>
+</section>
+
+<section class="stat-row" aria-label="Key metrics">
+  <div class="stat"><span class="stat-label">Transactions scored</span><strong id="statTotal">0</strong><small id="statRate">0 / min</small></div>
+  <div class="stat danger"><span class="stat-label">Flagged as fraud</span><strong id="statFlagged">0</strong><small id="statFlaggedRate">0% of stream</small></div>
+  <div class="stat warn"><span class="stat-label">Fraud $ intercepted</span><strong id="statIntercepted">$0</strong><small>true positives at threshold</small></div>
+  <div class="stat"><span class="stat-label">Precision / Recall</span><strong id="statPR">—</strong><small id="statF1">F1 —</small></div>
+  <div class="stat"><span class="stat-label">Avg scoring latency</span><strong id="statLatency">—</strong><small>local JS engine, measured</small></div>
+  <div class="stat"><span class="stat-label">Engine</span><strong id="statEngine" class="engine-name">Local mirror</strong><small id="statEngineSub">rule scorer = backend fallback</small></div>
+</section>
+
+<main class="layout">
+  <!-- LEFT: stream -->
+  <section class="panel stream-panel">
+    <div class="panel-head">
+      <h2>Transaction stream</h2>
+      <div class="head-actions">
+        <button id="btnPause" class="btn small">⏸ Pause</button>
+        <button id="btnReset" class="btn small ghost">↺ Reset seed</button>
+      </div>
+    </div>
+    <div class="feed-head row-grid"><span>Time</span><span>Cardholder</span><span>Merchant</span><span class="num">Amount</span><span class="num">Risk</span><span></span></div>
+    <ol class="feed" id="feed" aria-live="off"></ol>
+    <p class="hint">Click any transaction to inspect its score decomposition. Ground-truth labels are known because the stream is simulated — that's what makes the precision/recall panel honest.</p>
+  </section>
+
+  <!-- CENTER: map + charts -->
+  <section class="center-col">
+    <div class="panel">
+      <div class="panel-head"><h2>Fraud weather map</h2><span class="hint-inline">pulses = flagged, dots = approved</span></div>
+      <canvas id="mapCanvas" height="240" aria-label="World map of transaction locations"></canvas>
+    </div>
+    <div class="chart-grid">
+      <div class="panel">
+        <div class="panel-head"><h2>Score distribution</h2></div>
+        <canvas id="histCanvas" height="170" aria-label="Histogram of fraud scores"></canvas>
+        <div class="legend"><span class="sw legit"></span>legit <span class="sw fraud"></span>fraud <span class="sw thresh"></span>threshold</div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>Stream volume &amp; flags</h2></div>
+        <canvas id="seriesCanvas" height="170" aria-label="Transactions and flags over time"></canvas>
+        <div class="legend"><span class="sw legit"></span>scored / bucket <span class="sw fraud"></span>flagged / bucket</div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Threshold laboratory</h2><span class="hint-inline">precision–recall tradeoff on labeled stream</span></div>
+      <canvas id="prCanvas" height="190" aria-label="Precision recall curve"></canvas>
+      <div class="threshold-row">
+        <label for="threshold">Decision threshold <strong id="thresholdVal">0.50</strong></label>
+        <input type="range" id="threshold" min="0.05" max="0.95" step="0.01" value="0.5">
+      </div>
+      <div class="confusion" id="confusion"></div>
+    </div>
+  </section>
+
+  <!-- RIGHT: controls + inspector -->
+  <section class="right-col">
+    <div class="panel">
+      <div class="panel-head"><h2>Stream controls</h2></div>
+      <label class="ctl">Rate <strong id="rateVal">24/min</strong>
+        <input type="range" id="rate" min="2" max="240" step="2" value="24"></label>
+      <label class="ctl">Fraud mix <strong id="fraudMixVal">12%</strong>
+        <input type="range" id="fraudMix" min="0" max="60" step="1" value="12"></label>
+      <label class="ctl">Amount scale <strong id="amountScaleVal">1.0×</strong>
+        <input type="range" id="amountScale" min="0.2" max="5" step="0.1" value="1"></label>
+      <label class="ctl">Seed <strong id="seedVal">42</strong>
+        <input type="range" id="seed" min="1" max="999" step="1" value="42"></label>
+
+      <h3 class="subhead">Inject an attack pattern</h3>
+      <div class="pattern-grid" id="patternGrid"></div>
+      <p class="hint" id="patternBlurb">Patterns fire a burst of labeled fraud at one cardholder so you can watch velocity, geography and amount features react.</p>
+    </div>
+
+    <div class="panel inspector">
+      <div class="panel-head"><h2>Transaction inspector</h2><span class="hint-inline" id="inspectorId">none selected</span></div>
+      <div id="inspectorBody">
+        <p class="hint">Select a transaction from the stream. You'll get the full feature vector and a contribution waterfall — the same signals the backend's rule scorer weights, in the same order of impact.</p>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>Connect a real backend</h2></div>
+      <p class="hint">Point the demo at a running SafePay API (see <a href="https://github.com/amlakbekaluachule/SafePay/blob/main/docs/SCALING.md" target="_blank" rel="noopener">SCALING.md</a> for one-click deploy). Each new transaction is then scored by <code>POST /api/v1/predictions/</code>; if the API is unreachable the demo falls back to the local engine and says so.</p>
+      <div class="api-row">
+        <input type="url" id="apiBase" placeholder="https://safepay-api.onrender.com" aria-label="API base URL">
+        <button id="btnConnect" class="btn small">Connect</button>
+      </div>
+      <p class="api-status" id="apiStatus">Local engine active.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p><strong>How this demo works:</strong> a seeded simulator generates cardholders with a week of history, then streams purchases (plus injected fraud patterns with known labels). Scoring mirrors the backend exactly — same feature engineering, same <code>RuleBasedScorer</code> weights as <code>backend/app/ml/fraud_detector.py</code> — so what you see is what the API's fallback scorer would say. The production path swaps in the trained XGBoost model with SHAP explainability, PostgreSQL audit logging, and horizontal scaling; see <a href="https://github.com/amlakbekaluachule/SafePay/blob/main/docs/SCALING.md" target="_blank" rel="noopener">docs/SCALING.md</a>.</p>
+  <p>Built by <a href="https://github.com/amlakbekaluachule" target="_blank" rel="noopener">Amlakbekalu Achule</a> · Columbia University · Simulated data only — not financial advice, no real cards were harmed.</p>
+</footer>
+
+<script src="js/engine.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,8 +1,8 @@
 """Transaction service for managing transactions."""
 from sqlalchemy.orm import Session
-from sqlalchemy import desc
+from sqlalchemy import desc, func
 from typing import List, Optional, Dict, Any
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import pandas as pd
 from app.models.transaction import Transaction
 from app.models.prediction import Prediction
@@ -11,10 +11,22 @@ from app.models.prediction import Prediction
 class TransactionService:
     """Service for transaction operations."""
     
+    # Fields that actually exist on the Transaction model. The prediction
+    # request also carries threshold/include_explainability, which must not
+    # be passed to the ORM constructor.
+    _FIELDS = (
+        "user_id", "card_id", "amount", "currency", "merchant_id",
+        "merchant_category", "transaction_type", "location_country",
+        "location_city", "ip_address", "device_id", "timestamp",
+        "raw_features",
+    )
+
     @staticmethod
     def create_transaction(db: Session, transaction_data: Dict[str, Any]) -> Transaction:
         """Create a new transaction."""
-        transaction = Transaction(**transaction_data)
+        data = {k: v for k, v in transaction_data.items()
+                if k in TransactionService._FIELDS and v is not None}
+        transaction = Transaction(**data)
         db.add(transaction)
         db.commit()
         db.refresh(transaction)
@@ -44,7 +56,7 @@ class TransactionService:
         Returns:
             DataFrame with transaction history
         """
-        cutoff_date = datetime.now() - timedelta(days=days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
         
         transactions = db.query(Transaction).filter(
             Transaction.user_id == user_id,
@@ -71,27 +83,40 @@ class TransactionService:
         return df
     
     @staticmethod
+    def _filtered_query(db: Session, user_id=None, is_fraud=None):
+        query = db.query(Transaction)
+        if user_id:
+            query = query.filter(Transaction.user_id == user_id)
+        if is_fraud is not None:
+            query = query.join(Prediction).filter(Prediction.is_fraud == is_fraud)
+        return query
+
+    @staticmethod
+    def count_transactions(
+        db: Session,
+        user_id: Optional[str] = None,
+        is_fraud: Optional[bool] = None
+    ) -> int:
+        """Total matching transactions (for pagination headers)."""
+        return TransactionService._filtered_query(db, user_id, is_fraud).count()
+
+    @staticmethod
     def get_recent_transactions(
         db: Session,
         limit: int = 100,
+        offset: int = 0,
         user_id: Optional[str] = None,
         is_fraud: Optional[bool] = None
     ) -> List[Transaction]:
-        """Get recent transactions with optional filters."""
-        query = db.query(Transaction)
-        
-        if user_id:
-            query = query.filter(Transaction.user_id == user_id)
-        
-        if is_fraud is not None:
-            query = query.join(Prediction).filter(Prediction.is_fraud == is_fraud)
-        
-        return query.order_by(desc(Transaction.timestamp)).limit(limit).all()
+        """Get recent transactions with optional filters and pagination."""
+        query = TransactionService._filtered_query(db, user_id, is_fraud)
+        return (query.order_by(desc(Transaction.timestamp))
+                .offset(offset).limit(limit).all())
     
     @staticmethod
     def get_transaction_stats(db: Session, hours: int = 24) -> Dict[str, Any]:
         """Get transaction statistics for the last N hours."""
-        cutoff = datetime.now() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         total = db.query(Transaction).filter(Transaction.timestamp >= cutoff).count()
         
@@ -103,14 +128,14 @@ class TransactionService:
         total_amount = db.query(Transaction).filter(
             Transaction.timestamp >= cutoff
         ).with_entities(
-            db.func.sum(Transaction.amount)
+            func.sum(Transaction.amount)
         ).scalar() or 0.0
         
         fraud_amount = db.query(Transaction).join(Prediction).filter(
             Transaction.timestamp >= cutoff,
             Prediction.is_fraud == True
         ).with_entities(
-            db.func.sum(Transaction.amount)
+            func.sum(Transaction.amount)
         ).scalar() or 0.0
         
         return {

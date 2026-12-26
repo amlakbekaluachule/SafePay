@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { apiService, Stats, ModelMetrics, Transaction } from '../services/api';
 import './Dashboard.css';
 
@@ -8,13 +8,7 @@ const Dashboard: React.FC = () => {
   const [recentTransactions, setRecentTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    loadData();
-    const interval = setInterval(loadData, 30000); // Refresh every 30 seconds
-    return () => clearInterval(interval);
-  }, []);
-
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
       const [statsData, metricsData, transactionsData] = await Promise.all([
         apiService.getStats(24),
@@ -29,7 +23,13 @@ const Dashboard: React.FC = () => {
       console.error('Error loading dashboard data:', error);
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    loadData();
+    const interval = setInterval(loadData, 30000); // Refresh every 30 seconds
+    return () => clearInterval(interval);
+  }, [loadData]);
 
   if (loading) {
     return <div className="dashboard-loading">Loading dashboard...</div>;
@@ -55,7 +55,7 @@ const Dashboard: React.FC = () => {
             <h3>Fraud Detected</h3>
             <p className="stat-value">{stats?.fraud_transactions.toLocaleString() || 0}</p>
             <p className="stat-label">
-              {(stats?.fraud_rate || 0) * 100}% fraud rate
+              {((stats?.fraud_rate || 0) * 100).toFixed(2)}% fraud rate
             </p>
           </div>
         </div>
@@ -100,7 +100,7 @@ const Dashboard: React.FC = () => {
               {(metrics?.total_predictions || 0).toLocaleString()}
             </p>
           </div>
-          {metrics?.accuracy !== undefined && (
+          {metrics?.accuracy != null && (
             <div className="metric-card">
               <h4>Accuracy</h4>
               <p className="metric-value">

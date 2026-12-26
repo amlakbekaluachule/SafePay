@@ -25,6 +25,16 @@ Real-time ML inference · SHAP explainability · Professional analytics dashboar
 
 ---
 
+## 🎮 Live Demo
+
+### **[▶ Try the interactive demo](https://amlakbekaluachule.github.io/SafePay/)**
+
+[![Live Demo](https://img.shields.io/badge/Live_Demo-GitHub_Pages-10b981?style=for-the-badge&logo=github&logoColor=white)](https://amlakbekaluachule.github.io/SafePay/)
+
+A seeded transaction-stream simulator with attack-pattern injection (velocity bursts, impossible travel, amount anomalies, merchant mismatch, card testing), real-time scoring that mirrors the backend's feature engineering and rule scorer weight-for-weight, an explainability waterfall per transaction, a fraud-weather map, and a threshold laboratory with live precision/recall on labeled data. Simulated data, clearly labeled — and it can score through a real deployed API if you connect one. Deploy/scaling guide: [docs/SCALING.md](docs/SCALING.md).
+
+---
+
 ## ⚡ Why SafePay
 
 Fraud decisions happen in milliseconds — and every decision has to be explainable after the fact. SafePay pairs **sub-100ms real-time inference** with **SHAP-based explainability** and a **full audit trail**, so a flagged transaction is never a black box.
@@ -71,10 +81,11 @@ git clone https://github.com/amlakbekaluachule/SafePay.git
 cd SafePay
 
 # Start all services
-docker-compose up --build
+docker compose up --build
 
 # In another terminal, train the model
-docker-compose exec backend python training/train_model.py
+docker compose exec backend python training/train_model.py
+docker compose restart backend
 ```
 
 Then open:

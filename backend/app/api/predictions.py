@@ -1,6 +1,7 @@
 """Prediction endpoints."""
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Request
-from starlette.requests import Request
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 from typing import Optional, Dict, Any
@@ -73,8 +74,8 @@ async def predict_fraud(
     try:
         user_history = TransactionService.get_user_history(db, request.user_id, days=30)
         
-        transaction_data = request.dict()
-        transaction_data['timestamp'] = transaction_data.get('timestamp') or None
+        transaction_data = request.model_dump()
+        transaction_data['timestamp'] = datetime.now(timezone.utc)
         
         transaction = TransactionService.create_transaction(db, transaction_data)
         
@@ -145,6 +146,11 @@ async def get_prediction(
         "inference_time_ms": prediction.inference_time_ms,
         "shap_values": prediction.shap_values,
         "feature_contributions": prediction.feature_contributions,
+        # Nested shape the frontend's Prediction type consumes.
+        "explainability": {
+            "shap_values": prediction.shap_values or {},
+            "feature_contributions": prediction.feature_contributions or {},
+        },
         "created_at": prediction.created_at.isoformat()
     }
 

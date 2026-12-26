@@ -1,10 +1,16 @@
 """Analytics endpoints."""
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
-from typing import Optional
+
 from app.database import get_db
-from app.services.transaction_service import TransactionService
+from app.models.prediction import Prediction
+from app.models.transaction import Transaction
 from app.services.prediction_service import PredictionService
+from app.services.transaction_service import TransactionService
 
 router = APIRouter()
 
@@ -12,55 +18,55 @@ router = APIRouter()
 @router.get("/stats")
 async def get_stats(
     hours: int = Query(default=24, ge=1, le=168),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     """Get transaction statistics for the last N hours."""
-    stats = TransactionService.get_transaction_stats(db, hours=hours)
-    return stats
+    return TransactionService.get_transaction_stats(db, hours=hours)
 
 
 @router.get("/model-metrics")
 async def get_model_metrics(
     model_version: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     """Get model performance metrics."""
-    metrics = PredictionService.get_model_metrics(db, model_version=model_version)
-    return metrics
+    return PredictionService.get_model_metrics(db, model_version=model_version)
 
 
 @router.get("/fraud-trends")
 async def get_fraud_trends(
     hours: int = Query(default=24, ge=1, le=168),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    """Get fraud trends over time."""
-    from datetime import datetime, timedelta
-    from sqlalchemy import func
-    from app.models.transaction import Transaction
-    from app.models.prediction import Prediction
-    
-    cutoff = datetime.now() - timedelta(hours=hours)
-    
-    hourly_fraud = db.query(
-        func.date_trunc('hour', Transaction.timestamp).label('hour'),
-        func.count(Transaction.id).label('total'),
-        func.sum(func.cast(Prediction.is_fraud, db.Integer)).label('fraud_count')
-    ).join(
-        Prediction, Transaction.id == Prediction.transaction_id
-    ).filter(
-        Transaction.timestamp >= cutoff
-    ).group_by(
-        func.date_trunc('hour', Transaction.timestamp)
-    ).order_by('hour').all()
-    
+    """Get hourly fraud trends.
+
+    Bucketed in Python so the same code runs on PostgreSQL (Docker) and
+    SQLite (local dev) — date_trunc/cast-bool are PostgreSQL-only.
+    """
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+
+    rows = (
+        db.query(Transaction.timestamp, Prediction.is_fraud)
+        .join(Prediction, Transaction.id == Prediction.transaction_id)
+        .filter(Transaction.timestamp >= cutoff)
+        .all()
+    )
+
+    buckets = defaultdict(lambda: {"total": 0, "fraud": 0})
+    for timestamp, is_fraud in rows:
+        if timestamp.tzinfo is None:  # SQLite returns naive datetimes
+            timestamp = timestamp.replace(tzinfo=timezone.utc)
+        hour = timestamp.replace(minute=0, second=0, microsecond=0)
+        buckets[hour]["total"] += 1
+        if is_fraud:
+            buckets[hour]["fraud"] += 1
+
     return [
         {
             "hour": hour.isoformat(),
-            "total_transactions": total,
-            "fraud_transactions": fraud_count,
-            "fraud_rate": fraud_count / total if total > 0 else 0.0
+            "total_transactions": counts["total"],
+            "fraud_transactions": counts["fraud"],
+            "fraud_rate": counts["fraud"] / counts["total"] if counts["total"] else 0.0,
         }
-        for hour, total, fraud_count in hourly_fraud
+        for hour, counts in sorted(buckets.items())
     ]
-

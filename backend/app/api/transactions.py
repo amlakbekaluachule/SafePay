@@ -1,5 +1,5 @@
 """Transaction endpoints."""
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.database import get_db
@@ -11,15 +11,27 @@ router = APIRouter()
 
 @router.get("/")
 async def get_transactions(
-    limit: int = Query(default=100, le=1000),
+    response: Response,
+    limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     user_id: Optional[str] = Query(None),
     is_fraud: Optional[bool] = Query(None),
     db: Session = Depends(get_db)
 ):
-    """Get recent transactions with optional filters."""
-    transactions = TransactionService.get_recent_transactions(
-        db, limit=limit, user_id=user_id, is_fraud=is_fraud
+    """Get recent transactions with optional filters.
+
+    Paginated via limit/offset; totals ride in X-Total-Count /
+    X-Limit / X-Offset headers so the list response shape is unchanged.
+    """
+    total = TransactionService.count_transactions(
+        db, user_id=user_id, is_fraud=is_fraud
     )
+    transactions = TransactionService.get_recent_transactions(
+        db, limit=limit, offset=offset, user_id=user_id, is_fraud=is_fraud
+    )
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Limit"] = str(limit)
+    response.headers["X-Offset"] = str(offset)
     
     return [
         {

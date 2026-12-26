@@ -1,0 +1,35 @@
+# SafePay API on Render — one-click blueprint.
+# Render dashboard → New → Blueprint → pick this repo.
+# Provisions the FastAPI service + managed PostgreSQL; the GitHub Pages
+# live demo (docs/) can then call it via its "Connect a real backend" box.
+services:
+  - type: web
+    name: safepay-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    # $PORT is injected by Render; 2 workers per instance, scale
+    # instances horizontally — the API is stateless (see docs/SCALING.md).
+    dockerCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 2
+    healthCheckPath: /api/v1/health/ready
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: safepay-db
+          property: connectionString
+      - key: CORS_ORIGINS
+        value: https://amlakbekaluachule.github.io,http://localhost:3000
+      - key: LOG_LEVEL
+        value: INFO
+      - key: DB_POOL_SIZE
+        value: "5"
+      - key: DB_MAX_OVERFLOW
+        value: "10"
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "300"
+
+databases:
+  - name: safepay-db
+    plan: free
+    databaseName: safepay
+    user: safepay

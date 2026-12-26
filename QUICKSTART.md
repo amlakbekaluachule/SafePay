@@ -5,11 +5,15 @@
 ### Option 1: Docker (Recommended)
 
 ```bash
-# 1. Start all services
-docker-compose up --build
+# Optional: cp .env.example .env  (dev defaults work out of the box)
 
-# 2. In another terminal, train the model
-docker-compose exec backend python training/train_model.py
+# 1. Start all services (PostgreSQL + API + dashboard)
+docker compose up --build
+
+# 2. In another terminal, train the model. Until you do, the API serves
+#    predictions from a built-in dummy model so the stack still runs.
+docker compose exec backend python training/train_model.py
+docker compose restart backend
 
 # 3. Access the services
 # - Dashboard: http://localhost:3000
@@ -26,10 +30,12 @@ python -m venv venv
 source venv/bin/activate  # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 
-# Start PostgreSQL (or use Docker)
-docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:15
+# Zero-setup default: local SQLite (backend/safepay.db), tables are
+# created automatically on API startup. To use PostgreSQL instead, copy
+# .env.example to .env and set DATABASE_URL, then start Postgres:
+#   docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=safepay postgres:15
 
-# Initialize database
+# Optional: create tables ahead of first run
 python scripts/init_db.py
 
 # Train model
@@ -67,11 +73,18 @@ curl -X POST http://localhost:8000/api/v1/predictions/ \
   }'
 ```
 
-Or use the test script:
+No Docker/PostgreSQL/model file handy? The smoke test runs the whole API
+end-to-end against a throwaway SQLite database with the fallback scorer:
+
 ```bash
 cd backend
-pip install requests
-python test_api.py
+python scripts/smoke_test.py
+```
+
+Or use the live-server test script:
+```bash
+cd backend
+python test_api.py   # requests is in requirements.txt
 ```
 
 ## 📊 Using the Dashboard
@@ -84,7 +97,9 @@ python test_api.py
 ## 🔧 Common Issues
 
 **Model not found:**
-- Run: `python training/train_model.py`
+- The API falls back to a dummy model; train the real one with
+  `python training/train_model.py` (from `backend/`), then restart the API
+- `GET /api/v1/health/ready` reports `model_file_present`
 
 **Database connection error:**
 - Check PostgreSQL is running

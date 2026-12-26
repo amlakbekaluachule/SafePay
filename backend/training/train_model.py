@@ -114,16 +114,12 @@ def train_model():
         subsample=0.8,
         colsample_bytree=0.8,
         random_state=42,
+        early_stopping_rounds=20,
         eval_metric='logloss',
         scale_pos_weight=len(y_train[y_train == 0]) / len(y_train[y_train == 1])
     )
     
-    model.fit(
-        X_train, y_train,
-        eval_set=[(X_test, y_test)],
-        early_stopping_rounds=20,
-        verbose=False
-    )
+    model.fit(X_train, y_train, eval_set=[(X_test, y_test)], verbose=False)
     
     # Evaluate
     y_pred = model.predict(X_test)
@@ -138,8 +134,10 @@ def train_model():
     auc_score = roc_auc_score(y_test, y_pred_proba)
     logger.info(f"\nROC-AUC Score: {auc_score:.4f}")
     
-    # Save model
-    model_dir = Path("models")
+    # Save model next to the backend package, regardless of the cwd the
+    # script is launched from (QUICKSTART runs it from backend/, Docker
+    # exec runs it from /app).
+    model_dir = Path(__file__).resolve().parent.parent / "models"
     model_dir.mkdir(exist_ok=True)
     
     model_path = model_dir / "fraud_detector.pkl"
@@ -150,6 +148,7 @@ def train_model():
     feature_metadata = {
         "feature_names": feature_cols,
         "model_type": "XGBoost",
+        "model_version": "1.0.0",
         "n_features": len(feature_cols),
         "training_samples": len(X_train),
         "test_samples": len(X_test),

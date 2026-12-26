@@ -1,4 +1,5 @@
 """Prediction service for managing fraud predictions."""
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from typing import Dict, Any, Optional
 from app.models.prediction import Prediction
@@ -69,18 +70,20 @@ class PredictionService:
             return {
                 'total_predictions': 0,
                 'fraud_predictions': 0,
+                'fraud_rate': 0.0,
                 'avg_fraud_probability': 0.0,
-                'avg_inference_time_ms': 0.0
+                'avg_inference_time_ms': 0.0,
+                'accuracy': None
             }
         
         fraud_count = query.filter(Prediction.is_fraud == True).count()
         
         avg_prob = query.with_entities(
-            db.func.avg(Prediction.fraud_probability)
+            func.avg(Prediction.fraud_probability)
         ).scalar() or 0.0
         
         avg_inference_time = query.with_entities(
-            db.func.avg(Prediction.inference_time_ms)
+            func.avg(Prediction.inference_time_ms)
         ).scalar() or 0.0
         
         with_truth = query.filter(Prediction.actual_label.isnot(None))

@@ -68,7 +68,7 @@ export interface ModelMetrics {
   fraud_rate: number;
   avg_fraud_probability: number;
   avg_inference_time_ms: number;
-  accuracy?: number;
+  accuracy?: number | null;
 }
 
 export interface FraudTrend {

@@ -6,10 +6,13 @@ WORKDIR /app
 COPY package*.json ./
 
 # Install dependencies
-RUN npm install
+RUN npm ci
 
 # Copy application code
 COPY . .
+
+# CRA dev server must bind all interfaces inside the container
+ENV HOST=0.0.0.0 PORT=3000
 
 # Expose port
 EXPOSE 3000

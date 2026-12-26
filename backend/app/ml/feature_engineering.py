@@ -2,7 +2,8 @@
 import pandas as pd
 import numpy as np
 from typing import Dict, Any, Optional
-from datetime import datetime
+from datetime import datetime, timezone
+import hashlib
 import json
 
 
@@ -39,7 +40,9 @@ class FeatureEngineer:
         if isinstance(timestamp, str):
             timestamp = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
         elif timestamp is None:
-            timestamp = datetime.now()
+            timestamp = datetime.now(timezone.utc)
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=timezone.utc)
         
         features['hour'] = timestamp.hour
         features['day_of_week'] = timestamp.weekday()
@@ -51,6 +54,11 @@ class FeatureEngineer:
         features['location_country_encoded'] = self._encode_category(transaction.get('location_country', 'unknown'))
         
         if user_history is not None and len(user_history) > 0:
+            user_history = user_history.copy()
+            # History timestamps may be tz-aware (PostgreSQL) or naive
+            # (SQLite); normalize so comparisons with `timestamp` work.
+            hist_ts = pd.to_datetime(user_history['timestamp'], utc=True)
+            user_history['timestamp'] = hist_ts
             user_history = user_history.sort_values('timestamp')
             
             recent_24h = user_history[user_history['timestamp'] >= timestamp - pd.Timedelta(hours=24)]
@@ -69,7 +77,10 @@ class FeatureEngineer:
             
             if len(recent_24h) > 0:
                 time_diffs = recent_24h['timestamp'].diff().dt.total_seconds() / 3600
-                features['avg_time_between_transactions'] = time_diffs.mean() if len(time_diffs) > 1 else 24.0
+                mean_gap = time_diffs.mean() if len(time_diffs) > 1 else 24.0
+                features['avg_time_between_transactions'] = (
+                    float(mean_gap) if pd.notna(mean_gap) else 24.0
+                )
             else:
                 features['avg_time_between_transactions'] = 24.0
         else:
@@ -87,8 +98,13 @@ class FeatureEngineer:
         return features
     
     def _encode_category(self, category: str) -> float:
-        """Simple hash-based encoding for categories."""
-        return float(hash(category) % 1000) / 1000.0
+        """Stable hash encoding for categories.
+
+        Python's built-in hash() is randomized per process, which made
+        encodings differ between training and serving. MD5 is stable.
+        """
+        digest = hashlib.md5(str(category).encode('utf-8')).hexdigest()
+        return float(int(digest[:8], 16) % 1000) / 1000.0
     
     def get_feature_names(self) -> list:
         """Get list of feature names in order."""
