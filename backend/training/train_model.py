@@ -1,4 +1,10 @@
-"""Train fraud detection model."""
+"""Train a fraud model on SYNTHETIC data matching the API schema.
+
+This exists so the serving stack can run end to end without real labelled
+transactions; its metrics say nothing about real-world fraud performance.
+For a model trained and evaluated on real public data, see
+train_public_dataset.py (ULB / OpenML 1597) and training/results/.
+"""
 import pandas as pd
 import numpy as np
 from sklearn.model_selection import train_test_split
@@ -100,13 +106,18 @@ def train_model():
     logger.info(f"Training data shape: {X.shape}")
     logger.info(f"Fraud rate: {y.mean():.2%}")
     
-    # Split data
-    X_train, X_test, y_train, y_test = train_test_split(
+    # Split data: held-out test is for final reporting only. Early stopping
+    # uses a validation split carved out of the training data -- never the
+    # test set (that would leak and inflate the reported metrics).
+    X_rest, X_test, y_rest, y_test = train_test_split(
         X, y, test_size=0.2, random_state=42, stratify=y
     )
-    
-    # Train XGBoost model (best for fraud detection)
-    logger.info("Training XGBoost model...")
+    X_train, X_val, y_train, y_val = train_test_split(
+        X_rest, y_rest, test_size=0.15, random_state=42, stratify=y_rest
+    )
+
+    # Train XGBoost model on the synthetic API-schema data
+    logger.info("Training XGBoost model (synthetic data)...")
     model = xgb.XGBClassifier(
         n_estimators=200,
         max_depth=6,
@@ -118,8 +129,8 @@ def train_model():
         eval_metric='logloss',
         scale_pos_weight=len(y_train[y_train == 0]) / len(y_train[y_train == 1])
     )
-    
-    model.fit(X_train, y_train, eval_set=[(X_test, y_test)], verbose=False)
+
+    model.fit(X_train, y_train, eval_set=[(X_val, y_val)], verbose=False)
     
     # Evaluate
     y_pred = model.predict(X_test)
@@ -153,7 +164,9 @@ def train_model():
         "training_samples": len(X_train),
         "test_samples": len(X_test),
         "auc_score": float(auc_score),
-        "fraud_rate": float(y.mean())
+        "fraud_rate": float(y.mean()),
+        "training_data": "synthetic (generated in this script); not real transactions",
+        "early_stopping_on": "validation split inside training data, not the test set"
     }
     
     metadata_path = model_dir / "feature_metadata.json"

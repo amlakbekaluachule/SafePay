@@ -260,7 +260,7 @@
                 <ol class="arch-flow">
                   <li><strong>Ingest</strong><span>FastAPI, request IDs, token-bucket rate limiting</span></li>
                   <li><strong>Features</strong><span>Velocity, geography, amount ratios from cardholder history</span></li>
-                  <li><strong>Score</strong><span>XGBoost with SHAP explanations; deterministic rule scorer as fallback</span></li>
+                  <li><strong>Score</strong><span>Deterministic rule scorer in this demo; XGBoost is an offline ULB benchmark (see README)</span></li>
                   <li><strong>Decide</strong><span>Threshold policy, audit log in PostgreSQL</span></li>
                   <li><strong>Scale</strong><span>Stateless replicas, pooled connections, health and readiness probes</span></li>
                 </ol>
@@ -298,7 +298,7 @@
     <div class="feature-text reveal">
       <p class="eyebrow">Explainability</p>
       <h2>Not just a score.<br>A reason.</h2>
-      <p>Black-box declines cost trust. SafePay decomposes every decision into the signals that produced it — a waterfall your risk team can audit and your customers can understand. In production, SHAP values from the XGBoost model play the same role.</p>
+      <p>Black-box declines cost trust. SafePay decomposes every decision into the signals that produced it — a waterfall your risk team can audit and your customers can understand. The offline XGBoost benchmark on public ULB data is reported separately in the README; it is not the scorer on this page.</p>
       <button class="btn btn-quiet" id="btnFeatureInspect">See it on a flagged transaction <span aria-hidden="true">&rsaquo;</span></button>
     </div>
     <div class="feature-visual reveal" aria-hidden="true">
@@ -352,7 +352,7 @@
         <div class="arch-node"><strong>FastAPI replicas</strong><span>Stateless · rate limited · request IDs</span></div>
         <div class="arch-arrow"></div>
         <div class="arch-split">
-          <div class="arch-node"><strong>XGBoost + SHAP</strong><span>Rule scorer fallback</span></div>
+          <div class="arch-node"><strong>Rule scorer</strong><span>Demo scoring; XGBoost = offline ULB benchmark</span></div>
           <div class="arch-node"><strong>PostgreSQL</strong><span>Pooled · audit log</span></div>
         </div>
       </div>
@@ -486,7 +486,7 @@
         <a href="https://github.com/amlakbekaluachule?tab=repositories" target="_blank" rel="noopener">More projects</a>
       </div>
     </div>
-    <p class="footer-note">SafePay is an open-source engineering project. This page uses simulated transactions only — no real cards, no real money, not financial advice. Scoring on this page mirrors the backend rule scorer; the production path uses a trained XGBoost model with SHAP explainability.</p>
+    <p class="footer-note">SafePay is an open-source engineering project. This page uses simulated transactions only — no real cards, no real money, not financial advice. Scoring on this page mirrors the backend rule scorer; the XGBoost model is an offline benchmark on public ULB data (PCA features), not a drop-in serving model for this demo or the API schema.</p>
     <div class="footer-base">
       <span>SafePay · Built by Amlakbekalu Achule · Columbia University</span>
       <a href="#top">Back to top</a>

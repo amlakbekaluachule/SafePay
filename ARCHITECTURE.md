@@ -14,18 +14,17 @@ SafePay is a real-time credit card fraud detection platform built with productio
 
 **Technology Stack:**
 - FastAPI for high-performance async API
-- XGBoost for fraud detection model
-- SHAP for model explainability
+- Deterministic rule scorer for demo/API-schema scoring; XGBoost trained offline as a benchmark on public ULB data (see README "Model results")
+- SHAP-style feature contributions for explainability where a trained model is loaded
 - SQLAlchemy for database ORM
 - Alembic for database migrations
 
 **Key Components:**
 
 1. **Fraud Detector** (`app/ml/fraud_detector.py`)
-   - Loads trained XGBoost model
-   - Performs real-time inference
-   - Computes SHAP values for explainability
-   - Sub-100ms inference latency
+   - Scores with the deterministic rule scorer by default
+   - Can load a trained model when one matching the API schema is provided
+   - The ULB XGBoost benchmark uses PCA features (V1-V28) and is not a drop-in serving model for the API schema
 
 2. **Feature Engineering** (`app/ml/feature_engineering.py`)
    - Extracts 19 features from transaction data
@@ -118,13 +117,9 @@ Features extracted:
 
 ## Model Training
 
-The model is trained using:
-- XGBoost classifier
-- Synthetic data generation (replace with real data in production)
-- 20,000 samples with 5% fraud rate
-- Feature importance and SHAP explainability
-
-Training script: `backend/training/train_model.py`
+Two separate training paths:
+- `backend/training/train_public_dataset.py` — XGBoost benchmark on the real public ULB credit-card dataset (OpenML 1597, 284,807 transactions, 0.172% fraud). Held-out results in `backend/training/results/ulb_creditcard_metrics.md`. Offline benchmark only; PCA features do not match the API schema.
+- `backend/training/train_model.py` — synthetic-data trainer (20,000 samples, 5% fraud) that keeps the API schema runnable end to end. Its metrics say nothing about real-world fraud performance.
 
 ## Explainability
 
