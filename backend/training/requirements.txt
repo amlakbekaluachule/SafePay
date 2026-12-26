@@ -1,0 +1,4 @@
+# Extra dependency for train_public_dataset.py only (reading the OpenML
+# parquet). The API image does not need pyarrow, so it is kept out of
+# backend/requirements.txt. Versions match the pins there.
+pyarrow==16.1.0

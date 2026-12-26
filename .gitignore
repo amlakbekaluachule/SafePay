@@ -84,3 +84,9 @@ htmlcov/
 # Alembic
 alembic/versions/*.pyc
 
+# Public training data (downloaded by backend/training/train_public_dataset.py;
+# ~70 MB, never commit the dataset itself -- results JSON/MD are committed)
+data/
+*.parquet
+*.pq
+
