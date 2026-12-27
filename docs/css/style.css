@@ -370,3 +370,7 @@ html.reduce-motion{scroll-behavior:auto}
   .reveal{opacity:1;transform:none;transition:none}
   *{transition-duration:.01ms!important;animation-duration:.01ms!important}
 }
+
+/* Stream monitor view */
+.stream-alert-item{padding:11px 2px;border-bottom:1px solid var(--hairline-soft);font-size:14px}
+.stream-alert-item:last-child{border-bottom:0}

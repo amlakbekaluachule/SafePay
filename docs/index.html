@@ -83,6 +83,7 @@
             <button role="tab" id="tab-overview" aria-selected="true" aria-controls="view-overview" data-view="overview" class="side-item is-active">Overview</button>
             <button role="tab" id="tab-transactions" aria-selected="false" aria-controls="view-transactions" data-view="transactions" class="side-item">Transactions</button>
             <button role="tab" id="tab-threshold" aria-selected="false" aria-controls="view-threshold" data-view="threshold" class="side-item">Threshold lab</button>
+            <button role="tab" id="tab-stream" aria-selected="false" aria-controls="view-stream" data-view="stream" class="side-item">Stream monitor</button>
             <button role="tab" id="tab-connect" aria-selected="false" aria-controls="view-connect" data-view="connect" class="side-item">Connect API</button>
           </nav>
           <div class="side-engine">
@@ -230,6 +231,39 @@
                 <div class="confusion" id="confusion"></div>
                 <p class="card-copy">Lower thresholds catch more fraud and flag more good customers. Because the stream is labeled, the tradeoff you see is measured, not asserted.</p>
               </div>
+            </div>
+          </section>
+
+          <!-- ===== Stream monitor ===== -->
+          <section class="view" id="view-stream" role="tabpanel" aria-labelledby="tab-stream" hidden>
+            <div class="kpi-row">
+              <div class="kpi"><div class="kpi-label">Stream events scored</div><div class="kpi-value" id="streamTotal">0</div><div class="kpi-sub">velocity features per event</div></div>
+              <div class="kpi"><div class="kpi-label">Velocity alerts</div><div class="kpi-value" id="streamAlerts">0</div><div class="kpi-sub" id="streamAlertRate">0% of stream</div></div>
+              <div class="kpi"><div class="kpi-label">Cards tracked</div><div class="kpi-value" id="streamCards">0</div><div class="kpi-sub">24h sliding windows</div></div>
+              <div class="kpi"><div class="kpi-label">Alert threshold</div><div class="kpi-value">0.50</div><div class="kpi-sub">same as the backend stream API</div></div>
+              <div class="kpi"><div class="kpi-label">Engine</div><div class="kpi-value" style="font-size:19px;padding-top:8px">JS port</div><div class="kpi-sub">of app/streaming (Python)</div></div>
+            </div>
+            <div class="card" style="margin-bottom:16px">
+              <div class="card-head wrap">
+                <h3>Live stream</h3>
+                <div class="table-tools">
+                  <button class="btn btn-dark btn-small" id="btnStreamToggle">Pause stream</button>
+                  <button class="btn btn-outline btn-small" id="btnStreamBurst">Inject card-testing burst</button>
+                  <button class="btn btn-outline btn-small" id="btnStreamTakeover">Inject account takeover</button>
+                  <button class="btn btn-outline btn-small" id="btnStreamReset">Reset</button>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table class="table" id="streamTable">
+                  <thead><tr><th>Time (UTC)</th><th>Cardholder</th><th>Merchant</th><th class="num">Amount</th><th class="num">Txns 1m / 1h</th><th>Velocity signals</th><th class="num">Score</th><th>Decision</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+              <p class="card-note">The stream is simulated locally with a seeded generator. The scoring is the real streaming logic: per-card sliding windows (1m / 10m / 1h / 24h) and the same signal weights as the backend's <code>app/streaming</code> processor, verified by automated parity tests. The demo account and data stay in your browser.</p>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>Recent alerts</h3><span class="card-note">why each alert fired</span></div>
+              <div id="streamAlertList"></div>
             </div>
           </section>
 
@@ -553,6 +587,7 @@
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script src="js/engine.js"></script>
+<script src="js/stream.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
