@@ -14,6 +14,9 @@ xgboost==2.0.3
 shap==0.45.0
 joblib==1.4.2
 python-multipart==0.0.9
+# Optional: only the Redis Streams transport (app/streaming/redis_stream.py)
+# imports this; the in-process queue path works without it.
+redis==5.0.3
 python-jose[cryptography]==3.3.0
 passlib[bcrypt]==1.7.4
 requests==2.32.3

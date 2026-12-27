@@ -26,6 +26,12 @@ class Settings(BaseSettings):
 
     FEATURE_STORE_ENABLED: bool = True
 
+    # --- Streaming scoring (app/streaming, app/api/stream.py) ---
+    # Probability at or above which a streamed event becomes an alert.
+    STREAM_ALERT_THRESHOLD: float = 0.5
+    # Optional Redis Streams transport; empty keeps the in-process queue.
+    REDIS_URL: str = ""
+
     LOG_LEVEL: str = "INFO"
 
     # --- Scaling knobs (see docs/SCALING.md) ---
