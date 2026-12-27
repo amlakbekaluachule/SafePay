@@ -166,6 +166,56 @@ This enables:
 - Database encryption at rest
 - Secure model storage
 
+## Advanced Subsystems
+
+### Streaming scoring (`backend/app/streaming/`)
+
+The batch prediction path scores against stored history; the streaming
+path maintains live per-card state instead. `VelocityTracker` keeps each
+card's last 24h of events in timestamp order and derives half-open
+sliding windows (1m / 10m / 1h / 24h) from that single buffer, so every
+window is consistent by construction and features depend only on event
+time (replays are deterministic). `StreamProcessor` joins those features
+to a pluggable scorer — by default a transparent rules layer whose
+per-signal contributions are returned with every decision — and runs
+either synchronously, on a bounded `asyncio` queue (backpressure with
+counted drops), or behind Redis Streams consumer groups where entries
+are acked only after a decision exists. Endpoints: `/api/v1/stream/*`.
+
+### Drift monitoring (`backend/app/monitoring/`)
+
+`DriftMonitor` compares a reference window with current traffic per
+feature using PSI (reference-decile bins) and a two-sample KS test with
+asymptotic p-values. Grading requires both effect size and significance
+on the KS leg so large samples cannot alert on trivial shifts. Missing
+features raise rather than skip. Endpoints: `/api/v1/monitoring/*`.
+
+### Model governance (`backend/app/governance/`)
+
+`ModelRegistry` is a file-backed, atomically-written registry with a
+candidate → challenger → champion lifecycle and the invariant of exactly
+one champion. `EvaluationHarness.decide_promotion` compares a
+challenger's stored metrics against the champion's under absolute
+regression tolerances per guarded metric and refuses cross-dataset
+comparisons; `promote_if_allowed` records rejections in the registry
+instead of failing silently. `ShadowScorer` runs a challenger alongside
+the champion on live traffic, logging would-be decisions and the
+disagreement matrix without acting on them. `benchmark.py` regenerates
+the published ULB stratified split (seed 42) and re-scores the saved
+artifact so the yardstick itself is continuously verified.
+
+### Case management (`backend/app/cases/`, `app/services/case_service.py`)
+
+Flagged predictions become `ReviewCase` rows with the score and model
+version snapshotted at creation. `CaseService` owns the queue
+(priority-ordered), assignment, and approve / block / escalate
+decisions; every mutation appends an immutable `CaseAction` row in the
+same transaction. The rule-tuning sandbox (`app/cases/sandbox.py`)
+replays labelled feature snapshots through declarative rule sets
+(`app/cases/rules.py`, whose default set mirrors the live velocity
+scorer) and reports precision/recall deltas before activation.
+Endpoints: `/api/v1/cases/*`.
+
 ## Monitoring & Observability
 
 ### Logging
