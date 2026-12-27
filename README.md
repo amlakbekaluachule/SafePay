@@ -95,6 +95,19 @@ python training/train_public_dataset.py   # downloads OpenML 1597 if missing
 
 ---
 
+## 🧠 Advanced subsystems
+
+Four production-grade subsystems sit behind the API, each with its own test suite (`backend/tests/`):
+
+- **Streaming scoring** (`app/streaming/`) — an event-stream processor with per-card sliding-window velocity features (1m / 10m / 1h / 24h counts and amounts, device/IP/country change signals), an in-process queue with backpressure, and an optional Redis Streams transport (consumer groups, ack-after-scoring). Exposed at `POST /api/v1/stream/events`, with alerts and stats endpoints. The velocity rules layer is transparent — every alert carries the per-signal contributions that fired it. It is a rules layer, not the XGBoost model.
+- **Drift monitoring** (`app/monitoring/`) — per-feature PSI and Kolmogorov–Smirnov reports comparing a reference window with current traffic, graded ok / warn / alert at `POST /api/v1/monitoring/drift`. A missing feature fails the check loudly: a broken upstream pipeline must never look like a green report.
+- **Model governance** (`app/governance/`) — a versioned model registry (candidate → challenger → champion, exactly one champion), an evaluation harness, and a promotion gate that blocks a challenger regressing beyond tolerance on PR-AUC / ROC-AUC / precision / recall / F1 — or whose metrics were earned on a different dataset. Champion/challenger shadow scoring logs the challenger's would-be decisions on live traffic without ever acting on them. The harness reproduces the published ULB benchmark (PR-AUC 0.704) from the saved artifact as its yardstick.
+- **Case management** (`app/cases/`, `app/api/cases.py`) — the analyst review queue: cases opened from flagged predictions with the evidence snapshotted, priority ordering, assignment, approve / block / escalate decisions, and an append-only audit log per case. The rule-tuning sandbox replays labelled history against declarative rule sets and reports precision/recall deltas (new catches vs. new false alerts) *before* any rule change is activated.
+
+The demo's **Stream monitor** tab runs a JavaScript port of the streaming velocity engine — same windows, features and weights as the Python processor, kept honest by an automated Python↔JS parity test. The stream there is simulated locally; the scoring logic is the real thing.
+
+---
+
 ## 🏗️ Architecture
 
 ```mermaid
