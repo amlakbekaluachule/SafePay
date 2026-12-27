@@ -1,0 +1,123 @@
+"""Streaming scoring endpoints.
+
+These expose the stream processor over HTTP so producers that cannot use
+the Redis transport (or the in-process queue) can still submit events and
+read decisions/stats:
+
+- ``POST /stream/events`` -- score one event with live velocity context.
+- ``POST /stream/events/batch`` -- score an ordered batch (replays).
+- ``GET  /stream/alerts`` -- recent alert decisions.
+- ``GET  /stream/stats`` -- processor counters (processed, alert rate,
+  mean latency, drops).
+
+The processor is a process-level singleton: velocity state is inherently
+stateful, so all requests in a worker share one tracker. Horizontal
+scaling uses the Redis Streams transport with a consumer group instead of
+replicating this endpoint's state.
+"""
+from __future__ import annotations
+
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from app.config import settings
+from app.streaming.events import TransactionEvent
+from app.streaming.processor import StreamProcessor
+
+router = APIRouter()
+
+_processor: Optional[StreamProcessor] = None
+
+
+def get_stream_processor() -> StreamProcessor:
+    """Return the process-wide stream processor (created on first use)."""
+    global _processor
+    if _processor is None:
+        _processor = StreamProcessor(alert_threshold=settings.STREAM_ALERT_THRESHOLD)
+    return _processor
+
+
+def reset_stream_processor() -> None:
+    """Drop the singleton (tests, controlled restarts)."""
+    global _processor
+    _processor = None
+
+
+class StreamEventRequest(BaseModel):
+    """One transaction event submitted for streaming scoring."""
+
+    card_id: str = Field(..., description="Card identifier")
+    user_id: str = Field(..., description="User identifier")
+    amount: float = Field(..., gt=0, description="Transaction amount")
+    merchant_id: str = Field(default="unknown")
+    merchant_category: str = Field(default="unknown")
+    timestamp: Optional[float] = Field(
+        None, description="Event time, epoch seconds (defaults to now)"
+    )
+    currency: str = Field(default="USD")
+    transaction_type: str = Field(default="purchase")
+    location_country: str = Field(default="US")
+    location_city: Optional[str] = None
+    ip_address: Optional[str] = None
+    device_id: Optional[str] = None
+
+
+class StreamDecisionResponse(BaseModel):
+    event_id: str
+    card_id: str
+    probability: float
+    is_alert: bool
+    features: dict
+    contributions: dict
+    latency_ms: float
+
+
+@router.post("/events", response_model=StreamDecisionResponse)
+async def score_event(
+    payload: StreamEventRequest,
+    processor: StreamProcessor = Depends(get_stream_processor),
+):
+    """Score one event against the live velocity state for its card."""
+    try:
+        event = TransactionEvent.from_dict(payload.model_dump())
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    decision = processor.process_one(event)
+    return StreamDecisionResponse(**decision.to_dict())
+
+
+@router.post("/events/batch", response_model=List[StreamDecisionResponse])
+async def score_batch(
+    payloads: List[StreamEventRequest],
+    processor: StreamProcessor = Depends(get_stream_processor),
+):
+    """Score an ordered batch of events (stream replay / backfill)."""
+    decisions = []
+    for payload in payloads:
+        try:
+            event = TransactionEvent.from_dict(payload.model_dump())
+        except (ValueError, KeyError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        decisions.append(StreamDecisionResponse(**processor.process_one(event).to_dict()))
+    return decisions
+
+
+@router.get("/alerts")
+async def recent_alerts(
+    limit: int = 50,
+    processor: StreamProcessor = Depends(get_stream_processor),
+):
+    """Most recent alert decisions, newest last."""
+    return [d.to_dict() for d in processor.recent_alerts(limit=limit)]
+
+
+@router.get("/stats")
+async def stream_stats(processor: StreamProcessor = Depends(get_stream_processor)):
+    """Processor counters for the life of this worker process."""
+    stats = processor.stats.to_dict()
+    stats["cards_tracked"] = processor.tracker.card_count()
+    stats["queue_depth"] = processor.queue_depth()
+    stats["alert_threshold"] = processor.alert_threshold
+    return stats
