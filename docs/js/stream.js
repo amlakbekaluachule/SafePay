@@ -1,0 +1,316 @@
+/* SafePay stream monitor — a JS port of the backend streaming path
+ * (backend/app/streaming/velocity.py + processor.py) so the demo's
+ * "Stream monitor" view runs the *same* velocity-feature logic as the
+ * Python stream processor: identical windows (half-open, event-time),
+ * identical feature definitions, identical risk-score weights.
+ *
+ * The stream itself is simulated in your browser (seeded, reproducible).
+ * The scoring is not simulated: it is the production rules layer's logic,
+ * verified against the Python implementation by stream.test.js and the
+ * backend test-suite parity test. The hosted API's ML model is XGBoost;
+ * this page never claims otherwise.
+ */
+(function (global) {
+  "use strict";
+
+  var WINDOWS = { "1m": 60, "10m": 600, "1h": 3600, "24h": 86400 };
+  var MAX_WINDOW = 86400;
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0; a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // ---- Velocity tracker: mirrors app/streaming/velocity.py ----
+  function VelocityTracker() {
+    this.cards = new Map(); // cardId -> [{ts, event}] sorted by ts
+  }
+
+  VelocityTracker.prototype._window = function (buf, now, span) {
+    return buf.filter(function (e) { return e.ts > now - span && e.ts <= now; });
+  };
+
+  VelocityTracker.prototype.observe = function (event) {
+    let buf = this.cards.get(event.card_id);
+    if (!buf) { buf = []; this.cards.set(event.card_id, buf); }
+    const entry = { ts: event.timestamp, event: event };
+    let i = buf.length;
+    while (i > 0 && buf[i - 1].ts > event.timestamp) i--;
+    buf.splice(i, 0, entry);
+    const newest = buf[buf.length - 1].ts;
+    while (buf.length && buf[0].ts < newest - MAX_WINDOW) buf.shift();
+    return this._features(buf, event);
+  };
+
+  VelocityTracker.prototype.cardCount = function () { return this.cards.size; };
+
+  VelocityTracker.prototype._features = function (buf, event) {
+    const now = event.timestamp;
+    const f = {};
+    for (const name of Object.keys(WINDOWS)) {
+      const win = this._window(buf, now, WINDOWS[name]);
+      f["txn_count_" + name] = win.length;
+      f["amount_sum_" + name] = Math.round(win.reduce((s, e) => s + e.event.amount, 0) * 100) / 100;
+    }
+    const day = this._window(buf, now, WINDOWS["24h"]);
+    f.amount_max_24h = day.reduce((m, e) => Math.max(m, e.event.amount), 0);
+    const uniq = (key) => new Set(day.map((e) => e.event[key]).filter(Boolean)).size;
+    f.unique_devices_24h = uniq("device_id");
+    f.unique_ips_24h = uniq("ip_address");
+    f.unique_merchants_24h = new Set(day.map((e) => e.event.merchant_id)).size;
+    f.unique_countries_24h = uniq("location_country");
+    f.device_changed = false; f.ip_changed = false; f.country_changed = false;
+    f.is_new_device = false; f.is_new_ip = false;
+    f.seconds_since_last_txn = -1;
+    const pos = buf.map((e) => e.event).indexOf(event);
+    if (pos > 0) {
+      const prev = buf[pos - 1].event;
+      f.seconds_since_last_txn = now - prev.timestamp;
+      f.device_changed = !!(event.device_id && prev.device_id && event.device_id !== prev.device_id);
+      f.ip_changed = !!(event.ip_address && prev.ip_address && event.ip_address !== prev.ip_address);
+      f.country_changed = event.location_country !== prev.location_country;
+      f.is_new_device = !!(event.device_id && day.every((e) => e.event === event || e.event.device_id !== event.device_id));
+      f.is_new_ip = !!(event.ip_address && day.every((e) => e.event === event || e.event.ip_address !== event.ip_address));
+    }
+    if (day.length) {
+      const mean = day.reduce((s, e) => s + e.event.amount, 0) / day.length;
+      f.amount_ratio_to_mean_24h = mean > 0 ? Math.round((event.amount / mean) * 10000) / 10000 : 1;
+    } else {
+      f.amount_ratio_to_mean_24h = 1;
+    }
+    return f;
+  };
+
+  // ---- Risk score: identical weights to velocity_risk_score in Python ----
+  function velocityRiskScore(f) {
+    const contributions = {};
+    const add = (name, value) => { if (value) contributions[name] = Math.round(value * 10000) / 10000; };
+    add("burst_1m", 0.09 * Math.max(0, f.txn_count_1m - 3));
+    add("burst_10m", 0.05 * Math.max(0, f.txn_count_10m - 8));
+    add("burst_1h", 0.02 * Math.max(0, f.txn_count_1h - 20));
+    if (f.amount_sum_1h >= 5000) add("spend_1h", 0.25);
+    else if (f.amount_sum_1h >= 2000) add("spend_1h", 0.12);
+    if (f.amount_ratio_to_mean_24h >= 5) add("amount_spike", 0.18);
+    else if (f.amount_ratio_to_mean_24h >= 3) add("amount_spike", 0.08);
+    if (f.device_changed) add("device_changed", 0.15);
+    if (f.ip_changed) add("ip_changed", 0.10);
+    if (f.country_changed) add("country_changed", 0.15);
+    if (f.is_new_device) add("new_device", 0.08);
+    if (f.unique_countries_24h >= 3) add("country_hopping", 0.15);
+    if (f.unique_devices_24h >= 4) add("device_hopping", 0.12);
+    const raw = Object.values(contributions).reduce((s, v) => s + v, 0);
+    return { score: Math.round((raw / (1 + raw)) * 10000) / 10000, contributions: contributions };
+  }
+
+  // ---- Simulated stream (seeded; virtual event-time clock) ----
+  var CARDS = [
+    { card_id: "card-ava", user: "Ava", device_id: "ava-iphone", ip_address: "73.14.2.9", country: "US", city: "New York", typical: 42 },
+    { card_id: "card-liam", user: "Liam", device_id: "liam-pixel", ip_address: "98.6.44.1", country: "US", city: "Chicago", typical: 65 },
+    { card_id: "card-sofia", user: "Sofia", device_id: "sofia-iphone", ip_address: "24.90.7.31", country: "US", city: "Austin", typical: 28 },
+    { card_id: "card-noah", user: "Noah", device_id: "noah-galaxy", ip_address: "67.11.90.4", country: "US", city: "Seattle", typical: 84 },
+    { card_id: "card-mia", user: "Mia", device_id: "mia-iphone", ip_address: "45.52.18.77", country: "US", city: "Denver", typical: 51 },
+    { card_id: "card-ethan", user: "Ethan", device_id: "ethan-pixel", ip_address: "108.3.61.2", country: "US", city: "Boston", typical: 37 },
+  ];
+  var MERCHANTS = [
+    ["m-grocery", "grocery"], ["m-coffee", "coffee"], ["m-fuel", "fuel"],
+    ["m-pharmacy", "pharmacy"], ["m-books", "books"], ["m-electronics", "electronics"],
+  ];
+
+  function StreamSimulator(seed) {
+    this.rng = mulberry32(seed || 20261227);
+    this.now = 1700000000; // fixed virtual epoch: the demo is reproducible
+    this.seq = 0;
+  }
+
+  StreamSimulator.prototype._event = function (card, amount, overrides) {
+    const m = MERCHANTS[Math.floor(this.rng() * MERCHANTS.length)];
+    const ev = {
+      event_id: "evt-" + (++this.seq),
+      card_id: card.card_id, user_id: card.user,
+      amount: Math.round(amount * 100) / 100,
+      merchant_id: m[0], merchant_category: m[1],
+      timestamp: this.now,
+      location_country: card.country, location_city: card.city,
+      ip_address: card.ip_address, device_id: card.device_id,
+    };
+    return Object.assign(ev, overrides || {});
+  };
+
+  StreamSimulator.prototype.nextNormal = function () {
+    this.now += 20 + Math.floor(this.rng() * 160); // 20-180s between events
+    const card = CARDS[Math.floor(this.rng() * CARDS.length)];
+    const amount = Math.max(3, card.typical * (0.4 + this.rng() * 1.3));
+    return this._event(card, amount);
+  };
+
+  StreamSimulator.prototype.cardTestingBurst = function () {
+    const card = CARDS[Math.floor(this.rng() * CARDS.length)];
+    const events = [];
+    for (let i = 0; i < 25; i++) {
+      this.now += 2;
+      events.push(this._event(card, 1.0));
+    }
+    return events;
+  };
+
+  StreamSimulator.prototype.accountTakeover = function () {
+    // The full ATO shape: a $1 test charge from a new device/country,
+    // then a rapid drain hopping devices and countries. Each hop adds
+    // context-change signals until the score crosses the alert line --
+    // a single foreign transaction alone stays below it, by design.
+    const card = CARDS[Math.floor(this.rng() * CARDS.length)];
+    const hops = [
+      { device_id: "unknown-pc", ip_address: "185.220.9.4", location_country: "RU", location_city: "Unknown" },
+      { device_id: "unknown-pc", ip_address: "185.220.9.4", location_country: "RU", location_city: "Unknown" },
+      { device_id: "unknown-laptop", ip_address: "91.108.4.7", location_country: "FR", location_city: "Unknown" },
+      { device_id: "unknown-phone", ip_address: "203.0.113.8", location_country: "RU", location_city: "Unknown" },
+    ];
+    const amounts = [1, 2400, 3100, 4800];
+    const events = [];
+    for (let i = 0; i < hops.length; i++) {
+      this.now += 15;
+      events.push(this._event(card, amounts[i], hops[i]));
+    }
+    return events;
+  };
+
+  // ---- Monitor: tracker + scorer + stats, mirrors StreamProcessor ----
+  function StreamMonitor(threshold) {
+    this.tracker = new VelocityTracker();
+    this.threshold = threshold || 0.5;
+    this.processed = 0;
+    this.alerts = 0;
+    this.decisions = [];
+  }
+
+  StreamMonitor.prototype.process = function (event) {
+    const features = this.tracker.observe(event);
+    const result = velocityRiskScore(features);
+    const decision = {
+      event: event, features: features,
+      probability: result.score,
+      contributions: result.contributions,
+      is_alert: result.score >= this.threshold,
+    };
+    this.processed += 1;
+    if (decision.is_alert) this.alerts += 1;
+    this.decisions.push(decision);
+    if (this.decisions.length > 300) this.decisions.shift();
+    return decision;
+  };
+
+  StreamMonitor.prototype.recentAlerts = function (limit) {
+    return this.decisions.filter((d) => d.is_alert).slice(-(limit || 6));
+  };
+
+  const api = {
+    VelocityTracker: VelocityTracker,
+    velocityRiskScore: velocityRiskScore,
+    StreamSimulator: StreamSimulator,
+    StreamMonitor: StreamMonitor,
+    CARDS: CARDS,
+  };
+  global.SafePayStream = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+
+  // ---- Browser wiring (skipped under Node) ----
+  if (typeof document === "undefined") return;
+
+  document.addEventListener("DOMContentLoaded", function () {
+    const view = document.getElementById("view-stream");
+    if (!view) return;
+    const sim = new StreamSimulator(20261227);
+    const monitor = new StreamMonitor(0.5);
+    let timer = null;
+
+    const $ = (id) => document.getElementById(id);
+    const money = (n) => "$" + n.toFixed(2);
+    const clock = (ts) => new Date(ts * 1000).toISOString().substr(11, 8) + " UTC";
+
+    function signals(f) {
+      const out = [];
+      if (f.txn_count_1m >= 5) out.push(f.txn_count_1m + " txns / 1m");
+      if (f.amount_sum_1h >= 2000) out.push(money(f.amount_sum_1h) + " / 1h");
+      if (f.device_changed) out.push("device changed");
+      if (f.ip_changed) out.push("IP changed");
+      if (f.country_changed) out.push("country changed");
+      if (f.is_new_device) out.push("new device");
+      return out.length ? out.join(" · ") : "—";
+    }
+
+    function render() {
+      $("streamTotal").textContent = monitor.processed;
+      $("streamAlerts").textContent = monitor.alerts;
+      $("streamCards").textContent = monitor.tracker.cardCount();
+      $("streamAlertRate").textContent =
+        monitor.processed ? Math.round((monitor.alerts / monitor.processed) * 1000) / 10 + "% of stream" : "0% of stream";
+      const body = $("streamTable").querySelector("tbody");
+      body.innerHTML = "";
+      monitor.decisions.slice(-12).reverse().forEach(function (d) {
+        const tr = document.createElement("tr");
+        tr.innerHTML =
+          "<td class='mono'>" + clock(d.event.timestamp) + "</td>" +
+          "<td>" + d.event.user_id + "</td>" +
+          "<td>" + d.event.merchant_category + "</td>" +
+          "<td class='num'>" + money(d.event.amount) + "</td>" +
+          "<td class='num'>" + d.features.txn_count_1m + " / " + d.features.txn_count_1h + "</td>" +
+          "<td>" + signals(d.features) + "</td>" +
+          "<td class='num'>" + d.probability.toFixed(2) + "</td>" +
+          "<td><span class='pill " + (d.is_alert ? "pill-flagged" : "pill-approved") + "'>" +
+          (d.is_alert ? "Alert" : "OK") + "</span></td>";
+        body.appendChild(tr);
+      });
+      const list = $("streamAlertList");
+      list.innerHTML = "";
+      const alerts = monitor.recentAlerts(6).reverse();
+      if (!alerts.length) {
+        list.innerHTML = "<p class='card-note'>No alerts yet. Inject a pattern to see the velocity rules fire.</p>";
+      }
+      alerts.forEach(function (d) {
+        const item = document.createElement("div");
+        item.className = "stream-alert-item";
+        const why = Object.keys(d.contributions).join(", ") || "score";
+        item.innerHTML = "<strong>" + d.event.user_id + "</strong> — " + money(d.event.amount) +
+          " at " + clock(d.event.timestamp) + " · score " + d.probability.toFixed(2) +
+          "<div class='card-note'>Signals: " + why + "</div>";
+        list.appendChild(item);
+      });
+    }
+
+    function tick() {
+      monitor.process(sim.nextNormal());
+      render();
+    }
+
+    function setRunning(running) {
+      if (running && !timer) {
+        timer = setInterval(tick, 800);
+        $("btnStreamToggle").textContent = "Pause stream";
+      } else if (!running && timer) {
+        clearInterval(timer); timer = null;
+        $("btnStreamToggle").textContent = "Resume stream";
+      }
+    }
+
+    $("btnStreamToggle").addEventListener("click", () => setRunning(!timer));
+    $("btnStreamBurst").addEventListener("click", function () {
+      sim.cardTestingBurst().forEach((e) => monitor.process(e));
+      render();
+    });
+    $("btnStreamTakeover").addEventListener("click", function () {
+      sim.accountTakeover().forEach((e) => monitor.process(e));
+      render();
+    });
+    $("btnStreamReset").addEventListener("click", function () {
+      location.reload();
+    });
+
+    for (let i = 0; i < 6; i++) tick(); // warm the table before first paint
+    setRunning(true);
+  });
+})(typeof window !== "undefined" ? window : globalThis);
