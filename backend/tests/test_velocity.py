@@ -115,6 +115,23 @@ def test_out_of_order_events_are_ordered_by_event_time():
     assert g.seconds_since_last_txn == 20.0
 
 
+def test_new_device_judged_against_prior_events_only():
+    tracker = VelocityTracker()
+    tracker.observe(ev(t=100, device_id="laptop", ip_address="1.1.1.1"))
+    tracker.observe(ev(t=150, device_id="tablet", ip_address="2.2.2.2"))
+    # Arrives out of order: at t=120 the tablet / 2.2.2.2 had never been
+    # seen *yet* in event time, even though a later event already used
+    # them. The old whole-day scan judged it against its own future and
+    # reported not-new.
+    f = tracker.observe(ev(t=120, device_id="tablet", ip_address="2.2.2.2"))
+    assert f.is_new_device is True
+    assert f.is_new_ip is True
+    # In-order arrival of the same context is, of course, not new.
+    g = tracker.observe(ev(t=200, device_id="tablet", ip_address="2.2.2.2"))
+    assert g.is_new_device is False
+    assert g.is_new_ip is False
+
+
 def test_peek_does_not_mutate_state():
     tracker = VelocityTracker()
     tracker.observe(ev(t=0))

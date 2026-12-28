@@ -74,8 +74,12 @@
       f.device_changed = !!(event.device_id && prev.device_id && event.device_id !== prev.device_id);
       f.ip_changed = !!(event.ip_address && prev.ip_address && event.ip_address !== prev.ip_address);
       f.country_changed = event.location_country !== prev.location_country;
-      f.is_new_device = !!(event.device_id && day.every((e) => e.event === event || e.event.device_id !== event.device_id));
-      f.is_new_ip = !!(event.ip_address && day.every((e) => e.event === event || e.event.ip_address !== event.ip_address));
+      // "New" is judged against events earlier in event time inside the
+      // day window only — a late-arriving event must not be compared
+      // against its own future (mirrors the Python fix).
+      const prior = buf.slice(0, pos).filter((e) => e.ts > now - WINDOWS["24h"]);
+      f.is_new_device = !!(event.device_id && prior.every((e) => e.event.device_id !== event.device_id));
+      f.is_new_ip = !!(event.ip_address && prior.every((e) => e.event.ip_address !== event.ip_address));
     }
     if (day.length) {
       const mean = day.reduce((s, e) => s + e.event.amount, 0) / day.length;
