@@ -77,6 +77,7 @@ class StreamDecisionResponse(BaseModel):
     features: dict
     contributions: dict
     latency_ms: float
+    explanation: Optional[dict] = None
 
 
 @router.post("/events", response_model=StreamDecisionResponse)

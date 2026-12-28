@@ -120,6 +120,48 @@
     return { score: Math.round((raw / (1 + raw)) * 10000) / 10000, contributions: contributions };
   }
 
+  // ---- Score explanation: mirrors app/streaming/explain.py ----
+  // Score-space shares of each signed raw contribution; the shares sum
+  // back to the score, so the "why flagged" panel is a decomposition,
+  // not a story.
+  var SIGNAL_INFO = {
+    burst_1m: ["velocity", "Burst in the last minute"],
+    burst_10m: ["velocity", "Burst in the last 10 minutes"],
+    burst_1h: ["velocity", "Elevated hourly volume"],
+    spend_1h: ["amount", "Hourly spend"],
+    amount_spike: ["amount", "Amount far above the card's norm"],
+    device_changed: ["device", "Device changed"],
+    new_device: ["device", "First-seen device"],
+    device_hopping: ["device", "Many devices in 24 h"],
+    ip_changed: ["context", "IP address changed"],
+    country_changed: ["context", "Country changed"],
+    country_hopping: ["context", "Many countries in 24 h"],
+    known_device: ["device", "Established device"],
+    typical_amount: ["amount", "Typical amount for this card"],
+    steady_context: ["context", "Steady country and network"],
+  };
+
+  function explainScore(features, contributions) {
+    const rawTotal = Math.max(0, Object.values(contributions).reduce((s, v) => s + v, 0));
+    const unrounded = rawTotal > 0 ? rawTotal / (1 + rawTotal) : 0;
+    const signals = Object.keys(contributions).map(function (name) {
+      const raw = contributions[name];
+      const info = SIGNAL_INFO[name] || ["other", name];
+      return {
+        name: name, category: info[0], label: info[1],
+        direction: raw > 0 ? "increases_risk" : "reduces_risk",
+        raw_contribution: raw,
+        score_contribution: rawTotal > 0 ? unrounded * (raw / rawTotal) : 0,
+      };
+    });
+    signals.sort((a, b) => Math.abs(b.score_contribution) - Math.abs(a.score_contribution));
+    return {
+      score: Math.round(unrounded * 10000) / 10000,
+      raw_score: rawTotal,
+      signals: signals,
+    };
+  }
+
   // ---- Simulated stream (seeded; virtual event-time clock) ----
   var CARDS = [
     { card_id: "card-ava", user: "Ava", device_id: "ava-iphone", ip_address: "73.14.2.9", country: "US", city: "New York", typical: 42 },
@@ -224,6 +266,7 @@
   const api = {
     VelocityTracker: VelocityTracker,
     velocityRiskScore: velocityRiskScore,
+    explainScore: explainScore,
     StreamSimulator: StreamSimulator,
     StreamMonitor: StreamMonitor,
     CARDS: CARDS,
@@ -287,10 +330,16 @@
       alerts.forEach(function (d) {
         const item = document.createElement("div");
         item.className = "stream-alert-item";
-        const why = Object.keys(d.contributions).join(", ") || "score";
+        // "Why was this flagged": the explanation engine's top signed
+        // score contributions — they sum back to the score shown.
+        const ex = explainScore(d.features, d.contributions);
+        const why = ex.signals.slice(0, 3).map(function (s) {
+          return s.label + " " + (s.score_contribution >= 0 ? "+" : "-") +
+            Math.abs(s.score_contribution).toFixed(2);
+        }).join(" · ") || "score";
         item.innerHTML = "<strong>" + d.event.user_id + "</strong> — " + money(d.event.amount) +
           " at " + clock(d.event.timestamp) + " · score " + d.probability.toFixed(2) +
-          "<div class='card-note'>Signals: " + why + "</div>";
+          "<div class='card-note'>Why flagged: " + why + "</div>";
         list.appendChild(item);
       });
     }
