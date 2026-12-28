@@ -22,7 +22,7 @@
   /* ================= Accounts ================= */
   const LS_USERS = "safepay.users.v1";
   const LS_SESSION = "safepay.session.v1";
-  const COLORS = ["#0066cc", "#248a3d", "#7d4fc9", "#c93400", "#0f766e", "#1d1d1f"];
+  const COLORS = ["#047857", "#248a3d", "#7d4fc9", "#c93400", "#0f766e", "#1d1d1f"];
   function hashPw(salt, pw) {
     let h1 = 0x811c9dc5, h2 = 0x01000193;
     const s = salt + "::" + pw;
@@ -670,7 +670,7 @@
   function palette() {
     const dark = document.documentElement.dataset.theme === "dark";
     return {
-      blue: dark ? "#2997ff" : "#0066cc", red: dark ? "#ff453a" : "#d70015",
+      blue: dark ? "#34d399" : "#047857", red: dark ? "#ff453a" : "#d70015",
       grid: dark ? "#2c2c2e" : "#e8e8ed", axis: dark ? "#86868b" : "#86868b",
       text: dark ? "#f5f5f7" : "#1d1d1f", land: dark ? "#2c2c2e" : "#e8e8ed",
     };
