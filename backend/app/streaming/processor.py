@@ -24,6 +24,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Callable, Deque, Dict, List, Optional
 
+from app.streaming.device_graph import DeviceVelocityTracker, device_risk_contributions
 from app.streaming.events import TransactionEvent
 from app.streaming.explain import explain_score
 from app.streaming.velocity import VelocityFeatures, VelocityTracker, velocity_risk_score
@@ -113,6 +114,10 @@ class StreamProcessor:
         alert_buffer: int = 500,
     ) -> None:
         self.tracker = tracker or VelocityTracker()
+        # Cross-card device-graph layer: catches spray attacks the
+        # per-card rules structurally cannot see. Part of the default
+        # rules stack only — a custom scorer owns its whole decision.
+        self.device_tracker = DeviceVelocityTracker()
         self.scorer = scorer or default_scorer
         self._uses_default_scorer = scorer is None
         self.alert_threshold = alert_threshold
@@ -132,11 +137,30 @@ class StreamProcessor:
             probability = float(self.scorer(event, features))
             probability = min(max(probability, 0.0), 1.0)
             _, contributions = velocity_risk_score(features)
-            explanation = (
-                explain_score(features).to_dict()
-                if self._uses_default_scorer
-                else None
-            )
+            explanation = None
+            if self._uses_default_scorer:
+                device_contrib = device_risk_contributions(
+                    self.device_tracker.observe(event)
+                )
+                if device_contrib:
+                    # The device layer firing voids the card-level
+                    # protective contributions for this decision: their
+                    # premise is "the context looks normal", and a
+                    # device spraying cards is not a normal context.
+                    # (Without this, a spray card's own 'known device /
+                    # typical amount' reassurance nearly cancels the
+                    # device-layer alarm — see the adversarial suite.)
+                    contributions = {
+                        k: v for k, v in contributions.items() if v >= 0
+                    }
+                    contributions = {**contributions, **device_contrib}
+                    raw = max(0.0, sum(contributions.values()))
+                    probability = raw / (1.0 + raw) if raw > 0 else 0.0
+                explanation = explain_score(
+                    features,
+                    extra_contributions=device_contrib or None,
+                    protective_suspended=bool(device_contrib),
+                ).to_dict()
         except Exception:
             self.stats.errors += 1
             raise

@@ -44,6 +44,9 @@ SIGNAL_INFO: Dict[str, tuple] = {
     "known_device": ("device", "Established device"),
     "typical_amount": ("amount", "Typical amount for this card"),
     "steady_context": ("context", "Steady country and network"),
+    "device_card_spray": ("device", "One device spraying many cards"),
+    "device_burst": ("velocity", "Device-wide burst across cards"),
+    "device_spend_1h": ("amount", "Device-wide hourly spend"),
 }
 
 
@@ -80,6 +83,12 @@ def _detail(name: str, f: VelocityFeatures) -> str:
         return "amount is in line with the card's usual spend"
     if name == "steady_context":
         return "same country and network context all day"
+    if name == "device_card_spray":
+        return "a single device is transacting across many cards within the hour"
+    if name == "device_burst":
+        return "the device's aggregate transaction rate is at burst level"
+    if name == "device_spend_1h":
+        return "spend across all cards on this device is at bust-out level"
     return name
 
 
@@ -135,14 +144,32 @@ class ScoreExplanation:
 def explain_score(
     features: VelocityFeatures,
     drift_report: Optional[object] = None,
+    extra_contributions: Optional[Dict[str, float]] = None,
+    protective_suspended: bool = False,
 ) -> ScoreExplanation:
     """Decompose the velocity risk score for ``features``.
 
     ``drift_report`` is an optional DriftReport (or any object with a
     ``features`` list of per-feature drift entries); it annotates —
-    never reweights — the explanation.
+    never reweights — the explanation. ``extra_contributions`` merges
+    additional signed raw contributions into the same ledger (the
+    device-graph layer's signals), so a combined score still
+    decomposes exactly. ``protective_suspended`` drops the card-level
+    protective (negative) contributions before merging: when the
+    device layer fires, the premise of the reassurance signals — that
+    the surrounding context looks normal — has already failed, so the
+    processor voids them for that decision and the explanation must
+    mirror the decision it explains.
     """
     score, contributions = velocity_risk_score(features)
+    if extra_contributions:
+        if protective_suspended:
+            contributions = {
+                k: v for k, v in contributions.items() if v >= 0
+            }
+        contributions = {**contributions, **extra_contributions}
+        raw_merged = max(0.0, sum(contributions.values()))
+        score = round(raw_merged / (1.0 + raw_merged), 4) if raw_merged > 0 else 0.0
     raw_total = max(0.0, sum(contributions.values()))
     unrounded = raw_total / (1.0 + raw_total) if raw_total > 0 else 0.0
 
