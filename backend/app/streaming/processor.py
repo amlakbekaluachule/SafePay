@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Deque, Dict, List, Optional
 
 from app.streaming.events import TransactionEvent
+from app.streaming.explain import explain_score
 from app.streaming.velocity import VelocityFeatures, VelocityTracker, velocity_risk_score
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,11 @@ class StreamDecision:
     features: Dict[str, float]
     contributions: Dict[str, float] = field(default_factory=dict)
     latency_ms: float = 0.0
+    #: Signed score decomposition from the explanation engine. Present
+    #: only when the default (rules) scorer produced the probability:
+    #: the engine explains the rules layer, and attaching its ledger to
+    #: an opaque custom model's score would misattribute the decision.
+    explanation: Optional[Dict[str, object]] = None
 
     def to_dict(self) -> Dict[str, object]:
         return {
@@ -60,6 +66,7 @@ class StreamDecision:
             "features": self.features,
             "contributions": self.contributions,
             "latency_ms": round(self.latency_ms, 3),
+            "explanation": self.explanation,
         }
 
 
@@ -107,6 +114,7 @@ class StreamProcessor:
     ) -> None:
         self.tracker = tracker or VelocityTracker()
         self.scorer = scorer or default_scorer
+        self._uses_default_scorer = scorer is None
         self.alert_threshold = alert_threshold
         self.stats = StreamStats()
         self._queue: "asyncio.Queue[TransactionEvent]" = asyncio.Queue(maxsize=queue_size)
@@ -124,6 +132,11 @@ class StreamProcessor:
             probability = float(self.scorer(event, features))
             probability = min(max(probability, 0.0), 1.0)
             _, contributions = velocity_risk_score(features)
+            explanation = (
+                explain_score(features).to_dict()
+                if self._uses_default_scorer
+                else None
+            )
         except Exception:
             self.stats.errors += 1
             raise
@@ -136,6 +149,7 @@ class StreamProcessor:
             features=features.to_dict(),
             contributions=contributions,
             latency_ms=latency_ms,
+            explanation=explanation,
         )
         self.stats.processed += 1
         self.stats.total_latency_ms += latency_ms

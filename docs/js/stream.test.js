@@ -91,6 +91,18 @@ check("protective signals reward established normal behaviour", () => {
   assert.strictEqual(r.score, 0);
 });
 
+check("explanation shares sum back to the score", () => {
+  const tr = new S.VelocityTracker();
+  let last;
+  for (let i = 0; i < 25; i++) last = tr.observe(ev("c9", 1, i * 2, { device_id: undefined, ip_address: undefined }));
+  const r = S.velocityRiskScore(last);
+  const ex = S.explainScore(last, r.contributions);
+  const total = ex.signals.reduce((s, x) => s + x.score_contribution, 0);
+  assert.ok(Math.abs(total - ex.score) < 5e-5 + 1e-9, "shares must sum to the score");
+  assert.strictEqual(ex.signals[0].name, "burst_1m");
+  assert.ok(ex.signals[0].score_contribution > 0);
+});
+
 check("simulator is deterministic for a fixed seed", () => {
   const a = new S.StreamSimulator(123);
   const b = new S.StreamSimulator(123);
