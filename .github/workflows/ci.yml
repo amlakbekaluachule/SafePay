@@ -1,12 +1,18 @@
 name: CI
 on: [push, pull_request]
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: {node-version: "20"}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: echo CI placeholder - tests run locally; see README
+      - uses: actions/setup-node@v4
+        with: {node-version: "20"}
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+      - name: Python tests
+        working-directory: backend
+        run: python -m pytest tests -q
+      - name: JavaScript engine tests
+        run: node --test docs/js/engine.test.js docs/js/stream.test.js
