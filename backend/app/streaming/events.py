@@ -14,6 +14,16 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 
+#: How far ahead of wall-clock time an event timestamp may be before
+#: :meth:`TransactionEvent.from_dict` rejects it. Event time drives the
+#: velocity windows, and eviction is relative to the *newest* event a
+#: card has seen: a single event dated far in the future (clock bug,
+#: hostile producer) would evict the card's entire real history and pin
+#: the buffer so every subsequent genuine event is evicted on arrival.
+#: Fifteen minutes absorbs any sane producer clock skew.
+MAX_FUTURE_SKEW_SECONDS = 900.0
+
+
 @dataclass(frozen=True)
 class TransactionEvent:
     """One card transaction as it arrives on the stream.
@@ -59,6 +69,11 @@ class TransactionEvent:
             ts = datetime.now(timezone.utc).timestamp()
         elif isinstance(ts, str):
             ts = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+        if float(ts) > datetime.now(timezone.utc).timestamp() + MAX_FUTURE_SKEW_SECONDS:
+            raise ValueError(
+                "timestamp is too far in the future; refusing to let one "
+                "event poison the card's velocity state"
+            )
         return cls(
             card_id=str(payload["card_id"]),
             user_id=str(payload["user_id"]),

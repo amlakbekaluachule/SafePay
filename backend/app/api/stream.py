@@ -28,6 +28,11 @@ from app.streaming.processor import StreamProcessor
 
 router = APIRouter()
 
+#: Upper bound on /events/batch payloads. Scoring is synchronous CPU
+#: work per event; an unbounded batch would let one request monopolise
+#: the worker. Producers with more history page through in chunks.
+MAX_BATCH_EVENTS = 1000
+
 _processor: Optional[StreamProcessor] = None
 
 
@@ -93,15 +98,28 @@ async def score_batch(
     payloads: List[StreamEventRequest],
     processor: StreamProcessor = Depends(get_stream_processor),
 ):
-    """Score an ordered batch of events (stream replay / backfill)."""
-    decisions = []
+    """Score an ordered batch of events (stream replay / backfill).
+
+    The batch is atomic: every payload is validated *before* any event
+    is scored, so a bad event late in the batch cannot leave the earlier
+    events half-applied to the velocity state while the caller sees a
+    422 and retries the whole batch (double-counting them).
+    """
+    if len(payloads) > MAX_BATCH_EVENTS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"batch of {len(payloads)} events exceeds the {MAX_BATCH_EVENTS}-event limit",
+        )
+    events = []
     for payload in payloads:
         try:
-            event = TransactionEvent.from_dict(payload.model_dump())
+            events.append(TransactionEvent.from_dict(payload.model_dump()))
         except (ValueError, KeyError) as exc:
             raise HTTPException(status_code=422, detail=str(exc))
-        decisions.append(StreamDecisionResponse(**processor.process_one(event).to_dict()))
-    return decisions
+    return [
+        StreamDecisionResponse(**processor.process_one(event).to_dict())
+        for event in events
+    ]
 
 
 @router.get("/alerts")
