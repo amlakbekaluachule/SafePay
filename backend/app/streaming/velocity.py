@@ -21,6 +21,7 @@ many transactions in the last hour including this one?").
 from __future__ import annotations
 
 import bisect
+import threading
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -96,16 +97,24 @@ class _CardState:
 
     timestamps: List[float] = field(default_factory=list)
     events: List[TransactionEvent] = field(default_factory=list)
+    #: event_id -> event, for idempotent handling of redeliveries. The
+    #: streaming transports are at-least-once (a Redis consumer that dies
+    #: after scoring but before acking gets the entry again); without
+    #: dedup a redelivered event would be counted twice in every window.
+    event_ids: Dict[str, TransactionEvent] = field(default_factory=dict)
 
     def insert(self, event: TransactionEvent) -> int:
         idx = bisect.bisect_right(self.timestamps, event.timestamp)
         self.timestamps.insert(idx, event.timestamp)
         self.events.insert(idx, event)
+        self.event_ids[event.event_id] = event
         return idx
 
     def evict_before(self, cutoff: float) -> None:
         idx = bisect.bisect_left(self.timestamps, cutoff)
         if idx:
+            for evicted in self.events[:idx]:
+                self.event_ids.pop(evicted.event_id, None)
             del self.timestamps[:idx]
             del self.events[:idx]
 
@@ -130,18 +139,28 @@ class VelocityTracker:
     def __init__(self, max_window_seconds: int = MAX_WINDOW_SECONDS) -> None:
         self._max_window = max_window_seconds
         self._cards: Dict[str, _CardState] = {}
+        # The tracker is shared by the async stream worker and the sync
+        # API endpoints (which FastAPI runs in a threadpool). Buffer
+        # mutation is a two-list insert; without a lock, interleaved
+        # inserts can misalign the parallel timestamps/events lists and
+        # corrupt every feature computed from them. One lock for the
+        # whole tracker keeps observe/peek/reset atomic; contention is
+        # negligible at fraud-stream rates (an observe is microseconds).
+        self._lock = threading.RLock()
 
     # -- state management -------------------------------------------------
     def card_count(self) -> int:
         """Number of cards with live (non-evicted) state."""
-        return len(self._cards)
+        with self._lock:
+            return len(self._cards)
 
     def reset(self, card_id: Optional[str] = None) -> None:
         """Drop state for one card, or for all cards when omitted."""
-        if card_id is None:
-            self._cards.clear()
-        else:
-            self._cards.pop(card_id, None)
+        with self._lock:
+            if card_id is None:
+                self._cards.clear()
+            else:
+                self._cards.pop(card_id, None)
 
     # -- feature computation ----------------------------------------------
     def observe(self, event: TransactionEvent) -> VelocityFeatures:
@@ -151,12 +170,21 @@ class VelocityTracker:
         within the 24 h horizon are handled correctly), state older than
         the horizon relative to the card's newest event is evicted, and
         features are computed including the new event.
+
+        Observation is idempotent on ``event_id``: re-observing an event
+        that is already in the window (an at-least-once redelivery)
+        returns the features of the original observation and does not
+        count the event twice.
         """
-        state = self._cards.setdefault(event.card_id, _CardState())
-        state.insert(event)
-        newest = state.timestamps[-1]
-        state.evict_before(newest - self._max_window)
-        return self._features(state, event)
+        with self._lock:
+            state = self._cards.setdefault(event.card_id, _CardState())
+            existing = state.event_ids.get(event.event_id)
+            if existing is not None:
+                return self._features(state, existing)
+            state.insert(event)
+            newest = state.timestamps[-1]
+            state.evict_before(newest - self._max_window)
+            return self._features(state, event)
 
     def peek(self, event: TransactionEvent) -> VelocityFeatures:
         """Features ``event`` *would* have, without mutating state.
@@ -164,16 +192,17 @@ class VelocityTracker:
         Used by the rule-tuning sandbox: replaying history must not leak
         replayed events into the live tracker's state.
         """
-        state = self._cards.get(event.card_id)
-        if state is None:
-            probe = _CardState()
+        with self._lock:
+            state = self._cards.get(event.card_id)
+            if state is None:
+                probe = _CardState()
+                probe.insert(event)
+                return self._features(probe, event)
+            probe = _CardState(
+                timestamps=list(state.timestamps), events=list(state.events)
+            )
             probe.insert(event)
             return self._features(probe, event)
-        probe = _CardState(
-            timestamps=list(state.timestamps), events=list(state.events)
-        )
-        probe.insert(event)
-        return self._features(probe, event)
 
     # -- internals ----------------------------------------------------------
     def _features(self, state: _CardState, event: TransactionEvent) -> VelocityFeatures:
