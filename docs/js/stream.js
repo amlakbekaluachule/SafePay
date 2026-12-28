@@ -66,6 +66,8 @@
     f.unique_countries_24h = uniq("location_country");
     f.device_changed = false; f.ip_changed = false; f.country_changed = false;
     f.is_new_device = false; f.is_new_ip = false;
+    f.has_device = !!event.device_id;
+    f.has_ip = !!event.ip_address;
     f.seconds_since_last_txn = -1;
     const pos = buf.map((e) => e.event).indexOf(event);
     if (pos > 0) {
@@ -107,7 +109,14 @@
     if (f.is_new_device) add("new_device", 0.08);
     if (f.unique_countries_24h >= 3) add("country_hopping", 0.15);
     if (f.unique_devices_24h >= 4) add("device_hopping", 0.12);
-    const raw = Object.values(contributions).reduce((s, v) => s + v, 0);
+    // Protective signals (negative contributions), mirroring Python.
+    if (f.has_device && !f.is_new_device && !f.device_changed &&
+        f.unique_devices_24h === 1 && f.txn_count_24h >= 4) add("known_device", -0.06);
+    if (f.txn_count_24h >= 5 && f.amount_ratio_to_mean_24h >= 0.5 &&
+        f.amount_ratio_to_mean_24h <= 2.0) add("typical_amount", -0.05);
+    if (f.txn_count_24h >= 4 && f.unique_countries_24h === 1 &&
+        !f.country_changed && !f.ip_changed) add("steady_context", -0.04);
+    const raw = Math.max(0, Object.values(contributions).reduce((s, v) => s + v, 0));
     return { score: Math.round((raw / (1 + raw)) * 10000) / 10000, contributions: contributions };
   }
 

@@ -172,6 +172,56 @@ def test_takeover_pattern_accumulates_signals():
     assert score > 0.3
 
 
+def test_protective_signals_reward_established_normal_behaviour():
+    tracker = VelocityTracker()
+    score, contrib = 1.0, {}
+    for i in range(8):
+        f = tracker.observe(
+            ev(amount=50.0, t=i * 600.0, device_id="phone", ip_address="1.1.1.1")
+        )
+        score, contrib = velocity_risk_score(f)
+    # Same device all day, one country, typical amounts: all three
+    # protective signals fire as negative (signed) contributions and
+    # the score is floored at exactly zero.
+    assert contrib["known_device"] == -0.06
+    assert contrib["typical_amount"] == -0.05
+    assert contrib["steady_context"] == -0.04
+    assert score == 0.0
+
+
+def test_protective_signals_need_an_established_history():
+    tracker = VelocityTracker()
+    # Two normal events are not yet a track record: no reassurance.
+    for i in range(2):
+        f = tracker.observe(
+            ev(amount=50.0, t=i * 600.0, device_id="phone", ip_address="1.1.1.1")
+        )
+    _, contrib = velocity_risk_score(f)
+    assert "known_device" not in contrib
+    assert "typical_amount" not in contrib
+    assert "steady_context" not in contrib
+
+
+def test_protective_signals_offset_mild_risk():
+    tracker = VelocityTracker()
+    for i in range(6):
+        tracker.observe(
+            ev(amount=50.0, t=i * 600.0, device_id="phone", ip_address="1.1.1.1")
+        )
+    # A mild burst on an otherwise established card: gross burst weight
+    # 0.09 * (5 - 3) = 0.18, protective weight -0.15, net raw 0.03.
+    last = None
+    for i in range(5):
+        last = tracker.observe(
+            ev(amount=50.0, t=3600.0 + i * 5.0, device_id="phone",
+               ip_address="1.1.1.1")
+        )
+    score, contrib = velocity_risk_score(last)
+    assert contrib["burst_1m"] > 0
+    assert contrib["known_device"] < 0
+    assert score == round(0.03 / 1.03, 4)
+
+
 def test_event_validation_rejects_bad_amounts():
     import pytest
 

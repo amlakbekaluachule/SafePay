@@ -62,6 +62,8 @@ class VelocityFeatures:
     country_changed: bool = False
     is_new_device: bool = False
     is_new_ip: bool = False
+    has_device: bool = False
+    has_ip: bool = False
     seconds_since_last_txn: float = -1.0
     amount_ratio_to_mean_24h: float = 1.0
 
@@ -86,6 +88,8 @@ class VelocityFeatures:
             "country_changed": float(self.country_changed),
             "is_new_device": float(self.is_new_device),
             "is_new_ip": float(self.is_new_ip),
+            "has_device": float(self.has_device),
+            "has_ip": float(self.has_ip),
             "seconds_since_last_txn": self.seconds_since_last_txn,
             "amount_ratio_to_mean_24h": self.amount_ratio_to_mean_24h,
         }
@@ -208,6 +212,8 @@ class VelocityTracker:
     def _features(self, state: _CardState, event: TransactionEvent) -> VelocityFeatures:
         now = event.timestamp
         feats = VelocityFeatures()
+        feats.has_device = bool(event.device_id)
+        feats.has_ip = bool(event.ip_address)
 
         for name, span in WINDOWS.items():
             win = state.window(now, span)
@@ -318,6 +324,33 @@ def velocity_risk_score(features: VelocityFeatures) -> Tuple[float, Dict[str, fl
     if features.unique_devices_24h >= 4:
         add("device_hopping", 0.12)
 
-    raw = sum(contributions.values())
+    # Protective signals: evidence *for* the cardholder, entered as
+    # negative contributions. They make the contribution set signed —
+    # an explanation can show risk and reassurance in one ledger that
+    # still sums to the score — and they keep a long-established card
+    # behaving normally from drifting toward the alert line on volume
+    # alone. Each requires an established history so a fresh card earns
+    # no reassurance it has not built up.
+    if (
+        features.has_device
+        and not features.is_new_device
+        and not features.device_changed
+        and features.unique_devices_24h == 1
+        and features.txn_count_24h >= 4
+    ):
+        add("known_device", -0.06)
+    if features.txn_count_24h >= 5 and 0.5 <= features.amount_ratio_to_mean_24h <= 2.0:
+        add("typical_amount", -0.05)
+    if (
+        features.txn_count_24h >= 4
+        and features.unique_countries_24h == 1
+        and not features.country_changed
+        and not features.ip_changed
+    ):
+        add("steady_context", -0.04)
+
+    # Protective signals can outweigh risk signals on a quiet card;
+    # the raw weight is floored at zero so the score stays in [0, 1).
+    raw = max(0.0, sum(contributions.values()))
     score = raw / (1.0 + raw)  # saturating squash to [0, 1)
     return round(score, 4), contributions

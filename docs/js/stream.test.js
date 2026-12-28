@@ -78,6 +78,19 @@ check("quiet card scores zero", () => {
   assert.deepStrictEqual(r.contributions, {});
 });
 
+check("protective signals reward established normal behaviour", () => {
+  const tr = new S.VelocityTracker();
+  let r;
+  for (let i = 0; i < 8; i++) {
+    const f = tr.observe(ev("c1", 50, i * 600));
+    r = S.velocityRiskScore(f);
+  }
+  assert.strictEqual(r.contributions.known_device, -0.06);
+  assert.strictEqual(r.contributions.typical_amount, -0.05);
+  assert.strictEqual(r.contributions.steady_context, -0.04);
+  assert.strictEqual(r.score, 0);
+});
+
 check("simulator is deterministic for a fixed seed", () => {
   const a = new S.StreamSimulator(123);
   const b = new S.StreamSimulator(123);
