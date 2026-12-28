@@ -249,8 +249,14 @@ class VelocityTracker:
             feats.country_changed = event.location_country != prev.location_country
 
         # "New" only makes sense against prior history: a card's first-ever
-        # event is not flagged as arriving from a new device/IP.
-        prior = day[:]
+        # event is not flagged as arriving from a new device/IP. "Prior"
+        # means earlier in *event time* and inside the day window: when an
+        # event arrives out of order, events that happen after it must not
+        # count as history it could have been compared against (the old
+        # code scanned the whole day buffer, so a late-arriving event was
+        # judged against its own future).
+        day_start = bisect.bisect_right(state.timestamps, now - WINDOWS["24h"])
+        prior = state.events[day_start:pos]
         has_prior = pos > 0
         feats.is_new_device = bool(
             has_prior
