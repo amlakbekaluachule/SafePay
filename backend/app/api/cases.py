@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.cases.rules import RuleSet, default_ruleset
 from app.cases.sandbox import compare_rulesets, records_from_snapshots, replay
 from app.cases.shadow_rules import ShadowRuleEvaluator
+from app.governance.feedback import collect_labeled_cases, recalibration_report
 from app.database import get_db
 from app.models.prediction import Prediction
 from app.models.transaction import Transaction
@@ -231,3 +232,23 @@ async def shadow_evaluate(payload: ShadowRequest):
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
+
+@router.get("/feedback/report")
+async def feedback_report(
+    current_threshold: float = 0.5,
+    db: Session = Depends(get_db),
+):
+    """Threshold-recalibration report from analyst-decided cases.
+
+    Blocked cases are confirmed fraud, approved cases confirmed legit;
+    the sweep prices candidate thresholds on those outcomes. Report
+    only -- this endpoint changes no threshold (``applied`` is always
+    false in the payload, by construction).
+    """
+    examples = collect_labeled_cases(db)
+    if not examples:
+        raise HTTPException(
+            status_code=409,
+            detail="No decided cases yet: the feedback loop needs analyst outcomes",
+        )
+    return recalibration_report(examples, current_threshold=current_threshold)
