@@ -54,9 +54,9 @@ def reset_stream_processor() -> None:
 class StreamEventRequest(BaseModel):
     """One transaction event submitted for streaming scoring."""
 
-    card_id: str = Field(..., description="Card identifier")
-    user_id: str = Field(..., description="User identifier")
-    amount: float = Field(..., gt=0, description="Transaction amount")
+    card_id: str = Field(..., min_length=1, description="Card identifier")
+    user_id: str = Field(..., min_length=1, description="User identifier")
+    amount: float = Field(..., gt=0, allow_inf_nan=False, description="Transaction amount")
     merchant_id: str = Field(default="unknown")
     merchant_category: str = Field(default="unknown")
     timestamp: Optional[float] = Field(
