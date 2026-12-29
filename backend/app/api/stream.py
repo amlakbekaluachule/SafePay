@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.streaming.events import TransactionEvent
+from app.streaming.graph import RingDetector
 from app.streaming.processor import StreamProcessor
 
 router = APIRouter()
@@ -140,3 +141,75 @@ async def stream_stats(processor: StreamProcessor = Depends(get_stream_processor
     stats["queue_depth"] = processor.queue_depth()
     stats["alert_threshold"] = processor.alert_threshold
     return stats
+
+
+# -- transaction-graph ring detection --------------------------------------
+# A separate singleton from the scoring processor: the ring detector
+# consumes *transfer* events (transaction_type "transfer"/"p2p", with
+# merchant_id as the destination account) and reports money-mule rings
+# -- strongly connected components cycling enough value in the window.
+# Purchases never enter the graph, so this feed is independent of the
+# scoring feed by design.
+
+_detector: Optional[RingDetector] = None
+
+
+def get_ring_detector() -> RingDetector:
+    """Return the process-wide ring detector (created on first use)."""
+    global _detector
+    if _detector is None:
+        _detector = RingDetector()
+    return _detector
+
+
+def reset_ring_detector() -> None:
+    """Drop the singleton (tests, controlled restarts)."""
+    global _detector
+    _detector = None
+
+
+@router.post("/graph/events")
+async def graph_events(
+    payloads: List[StreamEventRequest],
+    detector: RingDetector = Depends(get_ring_detector),
+):
+    """Feed transfer events to the graph; returns the current rings.
+
+    Non-transfer events are accepted and ignored by the graph (they are
+    not account-to-account hops), so a producer can forward its whole
+    stream without pre-filtering.
+    """
+    if len(payloads) > MAX_BATCH_EVENTS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"batch of {len(payloads)} events exceeds the {MAX_BATCH_EVENTS}-event limit",
+        )
+    events = []
+    for payload in payloads:
+        try:
+            events.append(TransactionEvent.from_dict(payload.model_dump()))
+        except (ValueError, KeyError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+    rings: list = []
+    for event in events:
+        rings = detector.observe(event)
+    return {
+        "edges": detector.edge_count(),
+        "rings": [r.to_dict() for r in rings],
+    }
+
+
+@router.get("/graph/rings")
+async def graph_rings(detector: RingDetector = Depends(get_ring_detector)):
+    """Rings detected over the transfers currently inside the window."""
+    return {
+        "edges": detector.edge_count(),
+        "rings": [r.to_dict() for r in detector.rings()],
+    }
+
+
+@router.post("/graph/reset")
+async def graph_reset(detector: RingDetector = Depends(get_ring_detector)):
+    """Clear the graph (new analysis window)."""
+    detector.reset()
+    return {"edges": 0, "rings": []}

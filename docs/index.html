@@ -250,6 +250,7 @@
                   <button class="btn btn-dark btn-small" id="btnStreamToggle">Pause stream</button>
                   <button class="btn btn-outline btn-small" id="btnStreamBurst">Inject card-testing burst</button>
                   <button class="btn btn-outline btn-small" id="btnStreamTakeover">Inject account takeover</button>
+                  <button class="btn btn-outline btn-small" id="btnStreamRing">Inject mule ring</button>
                   <button class="btn btn-outline btn-small" id="btnStreamReset">Reset</button>
                 </div>
               </div>
@@ -264,6 +265,11 @@
             <div class="card">
               <div class="card-head"><h3>Recent alerts</h3><span class="card-note">why each alert fired</span></div>
               <div id="streamAlertList"></div>
+            </div>
+            <div class="card" style="margin-top:16px">
+              <div class="card-head"><h3>Mule-ring detection</h3><span class="card-note">transaction graph · cycle analysis</span></div>
+              <div id="ringList"></div>
+              <p class="card-note">Account-to-account transfers form a directed graph. A ring is a strongly connected group of at least 3 accounts cycling at least $1,000 — the money-mule shape. Ordinary purchases never enter the graph, and acyclic transfer flow reports nothing. Same algorithm as the backend's <code>app/streaming/graph.py</code>, exposed at <code>POST /api/v1/stream/graph/events</code>.</p>
             </div>
           </section>
 
