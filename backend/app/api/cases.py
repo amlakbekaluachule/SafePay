@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.cases.rules import RuleSet, default_ruleset
 from app.cases.sandbox import compare_rulesets, records_from_snapshots, replay
+from app.cases.shadow_rules import ShadowRuleEvaluator
 from app.database import get_db
 from app.models.prediction import Prediction
 from app.models.transaction import Transaction
@@ -65,6 +66,14 @@ class SandboxRequest(BaseModel):
     )
     candidate: RuleSetPayload
     baseline: Optional[RuleSetPayload] = None
+
+
+class ShadowRequest(BaseModel):
+    records: List[dict] = Field(
+        ..., description="Feature snapshots: {features, id?}"
+    )
+    shadow: RuleSetPayload
+    active: Optional[RuleSetPayload] = None
 
 
 def _case_dict(case) -> dict:
@@ -176,6 +185,48 @@ async def sandbox_replay(payload: SandboxRequest):
         return {
             "baseline": replay(records, default_ruleset()).to_dict(),
             "candidate": replay(records, candidate).to_dict(),
+        }
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.post("/shadow/evaluate")
+async def shadow_evaluate(payload: ShadowRequest):
+    """Run a candidate rule set in shadow mode over feature snapshots.
+
+    Every snapshot is scored by both sets. The response's ``decisions``
+    are the ACTIVE set's (the only operative ones); the shadow set's
+    would-be outcomes appear only in the comparison report --
+    agreement rate, would-block / would-miss deltas, and per-rule fire
+    deltas. Nothing is activated or persisted by this endpoint.
+    """
+    try:
+        active = (
+            RuleSet.from_dict(payload.active.model_dump())
+            if payload.active is not None
+            else default_ruleset()
+        )
+        shadow = RuleSet.from_dict(payload.shadow.model_dump())
+        evaluator = ShadowRuleEvaluator(active=active, shadow=shadow)
+        decisions = []
+        for snap in payload.records:
+            features = {k: float(v) for k, v in dict(snap["features"]).items()}
+            score, _ = evaluator.evaluate(features)
+            record = evaluator.records[-1]
+            decisions.append(
+                {
+                    "id": str(snap.get("id", "")),
+                    "score": round(score, 4),
+                    "is_alert": record.active_alert,
+                    "shadow_score": round(record.shadow_score, 4),
+                    "shadow_would_alert": record.shadow_alert,
+                }
+            )
+        return {
+            "active_ruleset": active.name,
+            "shadow_ruleset": shadow.name,
+            "decisions": decisions,
+            "comparison": evaluator.comparison_report().to_dict(),
         }
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
