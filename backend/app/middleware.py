@@ -23,6 +23,16 @@ logger = logging.getLogger("safepay.http")
 # Health probes must never be throttled (load balancers poll them).
 _RATE_LIMIT_EXEMPT_SUFFIXES = ("/health/", "/health/ready")
 
+#: Cap on per-IP buckets held in memory. The bucket dict is keyed by
+#: client IP, and IPs are attacker-controlled (rotating source addresses,
+#: spoofed forwarding headers at a misconfigured edge): without a bound,
+#: every distinct IP adds a permanent entry and the limiter itself
+#: becomes a memory-exhaustion vector. Buckets that have fully refilled
+#: are indistinguishable from a never-seen client, so they are pruned
+#: first; only if every tracked client is still active are the
+#: least-recently-seen buckets evicted.
+MAX_TRACKED_CLIENTS = 10_000
+
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
     """Attach/propagate X-Request-ID and log one line per request."""
@@ -57,11 +67,37 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self._lock = threading.Lock()
         self._buckets = defaultdict(lambda: [float(settings.RATE_LIMIT_BURST), time.monotonic()])
 
+    def _prune(self, now: float, capacity: float, refill_per_sec: float) -> None:
+        """Bound the bucket dict (caller holds the lock).
+
+        First drop buckets that have fully refilled by ``now`` — a
+        returning client gets exactly the fresh-client allowance either
+        way, so this changes no limiting decision. If the dict is still
+        at the cap (all clients genuinely active), evict the
+        least-recently-updated buckets to make room for the new key.
+        """
+        if len(self._buckets) < MAX_TRACKED_CLIENTS:
+            return
+        stale = [
+            key
+            for key, (tokens, updated) in self._buckets.items()
+            if tokens + (now - updated) * refill_per_sec >= capacity
+        ]
+        for key in stale:
+            del self._buckets[key]
+        overflow = len(self._buckets) - MAX_TRACKED_CLIENTS + 1
+        if overflow > 0:
+            by_age = sorted(self._buckets.items(), key=lambda kv: kv[1][1])
+            for key, _ in by_age[:overflow]:
+                del self._buckets[key]
+
     def _allow(self, key: str):
         capacity = float(settings.RATE_LIMIT_BURST)
         refill_per_sec = settings.RATE_LIMIT_PER_MINUTE / 60.0
         now = time.monotonic()
         with self._lock:
+            if key not in self._buckets:
+                self._prune(now, capacity, refill_per_sec)
             tokens, updated = self._buckets[key]
             tokens = min(capacity, tokens + (now - updated) * refill_per_sec)
             if tokens >= 1.0:
