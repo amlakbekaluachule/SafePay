@@ -1,8 +1,11 @@
 """Main FastAPI application."""
 import logging
+import math
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -81,6 +84,32 @@ async def root():
         "docs": "/docs",
         "health": f"{settings.API_V1_PREFIX}/health/",
     }
+
+
+def _json_safe(value):
+    """Replace non-finite floats (which JSON cannot encode) with strings."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request, exc: RequestValidationError):
+    """422 for bad input — including non-finite numbers.
+
+    FastAPI's default handler serialises the offending input value into
+    the error body; for an ``Infinity``/``NaN`` amount that value is not
+    JSON-encodable, so the default handler itself raised and the client
+    got a 500 for what is plainly a client error. Sanitise first.
+    """
+    return JSONResponse(
+        status_code=422,
+        content={"detail": jsonable_encoder(_json_safe(exc.errors()))},
+    )
 
 
 @app.exception_handler(Exception)

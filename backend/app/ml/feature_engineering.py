@@ -61,8 +61,16 @@ class FeatureEngineer:
             user_history['timestamp'] = hist_ts
             user_history = user_history.sort_values('timestamp')
             
-            recent_24h = user_history[user_history['timestamp'] >= timestamp - pd.Timedelta(hours=24)]
-            recent_7d = user_history[user_history['timestamp'] >= timestamp - pd.Timedelta(days=7)]
+            # Windows are [timestamp - span, timestamp]: history dated
+            # *after* the transaction being scored must not leak into its
+            # features. Without the upper bound, a future-dated history
+            # row (replay, backfill, clock skew) inflated the counts and
+            # dragged avg_amount_7d toward its own amount, crushing the
+            # amount-ratio signal for the transaction actually at risk.
+            # The demo's JS mirror already excludes future history.
+            in_past = user_history['timestamp'] <= timestamp
+            recent_24h = user_history[in_past & (user_history['timestamp'] >= timestamp - pd.Timedelta(hours=24))]
+            recent_7d = user_history[in_past & (user_history['timestamp'] >= timestamp - pd.Timedelta(days=7))]
             
             features['transactions_24h'] = len(recent_24h)
             features['transactions_7d'] = len(recent_7d)

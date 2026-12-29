@@ -32,15 +32,23 @@ def get_fraud_detector() -> FraudDetector:
 
 
 class TransactionRequest(BaseModel):
-    """Transaction prediction request."""
-    user_id: str = Field(..., description="User ID")
-    card_id: str = Field(..., description="Card ID")
-    amount: float = Field(..., gt=0, description="Transaction amount")
-    currency: str = Field(default="USD", description="Currency code")
-    merchant_id: str = Field(..., description="Merchant ID")
-    merchant_category: str = Field(..., description="Merchant category")
+    """Transaction prediction request.
+
+    Validation mirrors the streaming path's ``TransactionEvent`` checks:
+    the amount must be a positive *finite* number (JSON ``Infinity``
+    parses under Python's json module and pydantic's default float
+    handling accepts it, which would poison feature engineering,
+    the stored row and every downstream amount aggregate), identifiers
+    must be non-empty, and currency is an ISO-4217-style 3-letter code.
+    """
+    user_id: str = Field(..., min_length=1, max_length=128, description="User ID")
+    card_id: str = Field(..., min_length=1, max_length=128, description="Card ID")
+    amount: float = Field(..., gt=0, allow_inf_nan=False, description="Transaction amount")
+    currency: str = Field(default="USD", pattern=r"^[A-Za-z]{3}$", description="Currency code")
+    merchant_id: str = Field(..., min_length=1, max_length=128, description="Merchant ID")
+    merchant_category: str = Field(..., min_length=1, max_length=128, description="Merchant category")
     transaction_type: str = Field(default="purchase", description="Transaction type")
-    location_country: str = Field(..., description="Country code")
+    location_country: str = Field(..., min_length=1, max_length=128, description="Country code")
     location_city: Optional[str] = Field(None, description="City name")
     ip_address: Optional[str] = Field(None, description="IP address")
     device_id: Optional[str] = Field(None, description="Device ID")
