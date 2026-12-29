@@ -147,4 +147,55 @@ check("takeover events alert through the monitor", () => {
   assert.ok(last.contributions.country_changed > 0);
 });
 
+function xfer(source, dest, amount, t) {
+  return {
+    card_id: "card-" + source, user_id: source, amount: amount,
+    merchant_id: dest, merchant_category: "transfer", timestamp: BASE + t,
+    transaction_type: "transfer", location_country: "US",
+  };
+}
+
+check("planted mule ring is detected by the graph port", () => {
+  const g = new S.TransactionGraph();
+  const members = ["a", "b", "c", "d"];
+  let t = 0;
+  for (let round = 0; round < 2; round++) {
+    members.forEach((src, i) => {
+      t += 60;
+      g.addEvent(xfer(src, members[(i + 1) % members.length], 600, t));
+    });
+  }
+  const rings = S.detectRings(g);
+  assert.strictEqual(rings.length, 1);
+  assert.deepStrictEqual(rings[0].members, members);
+  assert.strictEqual(rings[0].txn_count, 8);
+  assert.strictEqual(rings[0].total_value, 4800);
+  assert.ok(rings[0].cycles.some((c) => c.length === 5 && c[0] === c[c.length - 1]));
+});
+
+check("acyclic transfer graph yields no rings", () => {
+  const g = new S.TransactionGraph();
+  [["hub", "a", 900], ["hub", "b", 800], ["a", "shop", 700],
+   ["b", "shop", 650], ["c", "shop", 500], ["shop", "bank", 400]]
+    .forEach(([s, d, amt], i) => g.addEvent(xfer(s, d, amt, i * 60)));
+  assert.deepStrictEqual(S.detectRings(g), []);
+});
+
+check("purchases never enter the transfer graph", () => {
+  const mon = new S.StreamMonitor(0.5);
+  for (let i = 0; i < 30; i++) mon.process(ev("c1", 25, i * 60));
+  assert.strictEqual(mon.graph.edges.length, 0);
+  assert.deepStrictEqual(mon.rings(), []);
+});
+
+check("simulator mule ring is caught by the monitor", () => {
+  const sim = new S.StreamSimulator(7);
+  const mon = new S.StreamMonitor(0.5);
+  sim.muleRing().forEach((e) => mon.process(e));
+  const rings = mon.rings();
+  assert.strictEqual(rings.length, 1);
+  assert.deepStrictEqual(rings[0].members, ["mule-1", "mule-2", "mule-3", "mule-4"]);
+  assert.ok(rings[0].total_value >= 1000);
+});
+
 console.log(passed + " checks passed");

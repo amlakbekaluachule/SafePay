@@ -234,16 +234,160 @@
     return events;
   };
 
+  // ---- Transaction graph + ring detection: mirrors app/streaming/graph.py ----
+  // Nodes are accounts; edges are account-to-account transfers only
+  // (transaction_type "transfer"/"p2p", merchant_id = destination
+  // account). A ring is a strongly connected component of >= 3 accounts
+  // cycling >= $1,000 across >= 3 transfers in the window. Legitimate
+  // payment flow is acyclic, so an acyclic graph reports no rings.
+  var RING_MIN_MEMBERS = 3, RING_MIN_TOTAL_VALUE = 1000, RING_MIN_TXNS = 3;
+
+  function TransactionGraph() {
+    this.out = new Map(); // source -> Map(dest -> [edges])
+    this.edges = [];
+  }
+
+  TransactionGraph.prototype.addEdge = function (source, destination, amount, timestamp) {
+    if (!this.out.has(source)) this.out.set(source, new Map());
+    const dests = this.out.get(source);
+    if (!dests.has(destination)) dests.set(destination, []);
+    const edge = { source: source, destination: destination, amount: amount, timestamp: timestamp };
+    dests.get(destination).push(edge);
+    this.edges.push(edge);
+  };
+
+  TransactionGraph.prototype.addEvent = function (event) {
+    if (event.transaction_type !== "transfer" && event.transaction_type !== "p2p") return false;
+    this.addEdge(event.user_id, event.merchant_id, event.amount, event.timestamp);
+    return true;
+  };
+
+  TransactionGraph.prototype.successors = function (node) {
+    const dests = this.out.get(node);
+    return dests ? Array.from(dests.keys()) : [];
+  };
+
+  TransactionGraph.prototype.components = function () {
+    // Tarjan SCC (recursive; demo graphs are tens of nodes).
+    const index = new Map(), low = new Map(), onStack = new Set();
+    const stack = [], result = [];
+    let counter = 0;
+    const nodes = new Set();
+    this.edges.forEach((e) => { nodes.add(e.source); nodes.add(e.destination); });
+    const visit = (v) => {
+      index.set(v, counter); low.set(v, counter); counter++;
+      stack.push(v); onStack.add(v);
+      for (const w of this.successors(v)) {
+        if (!index.has(w)) { visit(w); low.set(v, Math.min(low.get(v), low.get(w))); }
+        else if (onStack.has(w)) low.set(v, Math.min(low.get(v), index.get(w)));
+      }
+      if (low.get(v) === index.get(v)) {
+        const comp = new Set();
+        let w;
+        do { w = stack.pop(); onStack.delete(w); comp.add(w); } while (w !== v);
+        result.push(comp);
+      }
+    };
+    nodes.forEach((n) => { if (!index.has(n)) visit(n); });
+    return result;
+  };
+
+  TransactionGraph.prototype.cyclesIn = function (members, limit) {
+    const found = new Map();
+    const canonical = (path) => {
+      const core = path.slice(0, -1);
+      const pivot = core.indexOf(core.slice().sort()[0]);
+      return core.slice(pivot).concat(core.slice(0, pivot)).join(">");
+    };
+    const dfs = (start, node, path, visited) => {
+      if (found.size >= limit) return;
+      for (const nxt of this.successors(node)) {
+        if (!members.has(nxt)) continue;
+        if (nxt === start && path.length >= 2) {
+          const cycle = path.concat([start]);
+          found.set(canonical(cycle), cycle);
+        } else if (!visited.has(nxt) && path.length < 12) {
+          visited.add(nxt); dfs(start, nxt, path.concat([nxt]), visited); visited.delete(nxt);
+        }
+      }
+    };
+    for (const start of Array.from(members).sort()) {
+      if (found.size >= limit) break;
+      if (this.successors(start).includes(start)) found.set(start, [start, start]);
+      dfs(start, start, [start], new Set([start]));
+    }
+    return Array.from(found.values()).slice(0, limit);
+  };
+
+  function detectRings(graph, opts) {
+    const o = Object.assign({ minMembers: RING_MIN_MEMBERS, minTotalValue: RING_MIN_TOTAL_VALUE, minTxns: RING_MIN_TXNS }, opts || {});
+    const reports = [];
+    for (const comp of graph.components()) {
+      const only = Array.from(comp)[0];
+      const selfLoop = comp.size === 1 && graph.successors(only).includes(only);
+      if (comp.size < 2 && !selfLoop) continue;
+      if (comp.size < o.minMembers && !selfLoop) continue;
+      const internal = graph.edges.filter((e) => comp.has(e.source) && comp.has(e.destination));
+      const total = internal.reduce((s, e) => s + e.amount, 0);
+      if (internal.length < o.minTxns || total < o.minTotalValue) continue;
+      const stamps = internal.map((e) => e.timestamp);
+      reports.push({
+        members: Array.from(comp).sort(),
+        cycles: graph.cyclesIn(comp, 10),
+        total_value: Math.round(total * 100) / 100,
+        txn_count: internal.length,
+        first_seen: Math.min.apply(null, stamps),
+        last_seen: Math.max.apply(null, stamps),
+      });
+    }
+    reports.sort((a, b) => b.total_value - a.total_value);
+    return reports;
+  }
+
+  StreamSimulator.prototype.muleRing = function () {
+    // A money-mule ring: four accounts passing funds in a closed cycle,
+    // each hop skimming a little off the top. Individually the amounts
+    // are unremarkable; the *shape* -- a directed cycle in the transfer
+    // graph -- is the tell. Emitted as transfer events whose
+    // merchant_id is the destination account.
+    const ring = [
+      { card_id: "card-mule-1", user: "mule-1", device_id: "mule-phone-1", ip_address: "172.16.4.11", country: "US", city: "Miami", typical: 0 },
+      { card_id: "card-mule-2", user: "mule-2", device_id: "mule-phone-2", ip_address: "172.16.4.12", country: "US", city: "Tampa", typical: 0 },
+      { card_id: "card-mule-3", user: "mule-3", device_id: "mule-phone-3", ip_address: "172.16.4.13", country: "US", city: "Orlando", typical: 0 },
+      { card_id: "card-mule-4", user: "mule-4", device_id: "mule-phone-4", ip_address: "172.16.4.14", country: "US", city: "Atlanta", typical: 0 },
+    ];
+    const events = [];
+    let amount = 2400;
+    for (let round = 0; round < 2; round++) {
+      for (let i = 0; i < ring.length; i++) {
+        const src = ring[i], dst = ring[(i + 1) % ring.length];
+        this.now += 45;
+        amount = Math.round(amount * 0.96); // each hop keeps a cut
+        events.push(this._event(src, amount, {
+          merchant_id: dst.user, merchant_category: "transfer",
+          transaction_type: "transfer",
+        }));
+      }
+    }
+    return events;
+  };
+
   // ---- Monitor: tracker + scorer + stats, mirrors StreamProcessor ----
   function StreamMonitor(threshold) {
     this.tracker = new VelocityTracker();
+    this.graph = new TransactionGraph();
     this.threshold = threshold || 0.5;
     this.processed = 0;
     this.alerts = 0;
     this.decisions = [];
   }
 
+  StreamMonitor.prototype.rings = function () {
+    return detectRings(this.graph);
+  };
+
   StreamMonitor.prototype.process = function (event) {
+    this.graph.addEvent(event);
     const features = this.tracker.observe(event);
     const result = velocityRiskScore(features);
     const decision = {
@@ -267,6 +411,8 @@
     VelocityTracker: VelocityTracker,
     velocityRiskScore: velocityRiskScore,
     explainScore: explainScore,
+    TransactionGraph: TransactionGraph,
+    detectRings: detectRings,
     StreamSimulator: StreamSimulator,
     StreamMonitor: StreamMonitor,
     CARDS: CARDS,
@@ -342,6 +488,22 @@
           "<div class='card-note'>Why flagged: " + why + "</div>";
         list.appendChild(item);
       });
+      const ringList = $("ringList");
+      ringList.innerHTML = "";
+      const rings = monitor.rings();
+      if (!rings.length) {
+        ringList.innerHTML = "<p class='card-note'>No rings in the transfer graph. Inject a mule ring to see cycle detection fire.</p>";
+      }
+      rings.forEach(function (r) {
+        const item = document.createElement("div");
+        item.className = "stream-alert-item";
+        const cycle = r.cycles.length ? r.cycles[0].join(" → ") : r.members.join(", ");
+        item.innerHTML = "<strong>Ring detected</strong> — " + r.members.length + " accounts · " +
+          r.txn_count + " transfers · " + money(r.total_value) + " cycled" +
+          "<div class='card-note'>Cycle: " + cycle + "</div>" +
+          "<div class='card-note'>Members: " + r.members.join(", ") + "</div>";
+        ringList.appendChild(item);
+      });
     }
 
     function tick() {
@@ -366,6 +528,10 @@
     });
     $("btnStreamTakeover").addEventListener("click", function () {
       sim.accountTakeover().forEach((e) => monitor.process(e));
+      render();
+    });
+    $("btnStreamRing").addEventListener("click", function () {
+      sim.muleRing().forEach((e) => monitor.process(e));
       render();
     });
     $("btnStreamReset").addEventListener("click", function () {
