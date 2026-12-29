@@ -155,7 +155,11 @@ async def assign_case(case_id: str, payload: AssignRequest, db: Session = Depend
     case = CaseService.get_case(db, case_id)
     if case is None:
         raise HTTPException(status_code=404, detail="Case not found")
-    return _case_dict(CaseService.assign(db, case, payload.analyst))
+    try:
+        case = CaseService.assign(db, case, payload.analyst)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return _case_dict(case)
 
 
 @router.post("/{case_id}/decide")

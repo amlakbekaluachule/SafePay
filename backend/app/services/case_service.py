@@ -21,6 +21,13 @@ from app.models.transaction import Transaction
 #: Analyst decisions accepted by the API and the status each one lands in.
 DECISIONS = {"approve": "approved", "block": "blocked", "escalate": "escalated"}
 
+#: Terminal statuses: an analyst decision has closed the case. A closed
+#: case is the system's record of a human judgement (it feeds the
+#: threshold-recalibration report, where blocked = confirmed fraud and
+#: approved = confirmed legit), so it must not be silently re-decided
+#: or re-assigned afterwards — reopening is a new case, not an edit.
+TERMINAL_STATUSES = ("approved", "blocked")
+
 _PRIORITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
 
@@ -113,6 +120,10 @@ class CaseService:
     @staticmethod
     def assign(db: Session, case: ReviewCase, analyst: str) -> ReviewCase:
         """Assign a case to an analyst and move it to in_review."""
+        if case.status in TERMINAL_STATUSES:
+            raise ValueError(
+                f"case is {case.status} (closed) and cannot be assigned"
+            )
         previous = case.status
         case.assigned_to = analyst
         if case.status == "open":
@@ -139,6 +150,11 @@ class CaseService:
         if decision not in DECISIONS:
             raise ValueError(
                 f"unknown decision {decision!r}; expected one of {sorted(DECISIONS)}"
+            )
+        if case.status in TERMINAL_STATUSES:
+            raise ValueError(
+                f"case is already {case.status} (closed); "
+                "a closed case cannot be re-decided"
             )
         previous = case.status
         case.status = DECISIONS[decision]
